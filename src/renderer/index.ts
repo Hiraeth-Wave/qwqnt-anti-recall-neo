@@ -179,7 +179,7 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 								<span class="secondary-text">
 									rkey 服务器用于获取被撤回的图片。支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。
 									<br>
-									（实际上这是一个备选项，仅在 QQNT 原生下载不可用时才会作为回退）
+                  这实际上是一个备选项。插件会优先通过 QQNT 内核先尝试使用你自己的 rkey。
 								</span>
 							</div>
 							<input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}" />
