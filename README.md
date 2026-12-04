@@ -2,7 +2,7 @@
 
 ![qwqnt-anti-recall-neo](https://socialify.git.ci/Hiraeth-Wave/qwqnt-anti-recall-neo/image?description=1&font=KoHo&language=1&name=1&owner=1&pattern=Solid&theme=Auto)
 
-基于 QwQNT 框架的 QQNT 防撤回插件，改编自 [MoAccelerator/qwqnt-anti-recall](https://github.com/MoAccelerator/qwqnt-anti-recall)。
+基于 QwQNT 框架的 QQNT 防撤回插件。
 
 ## 特性
 
@@ -11,6 +11,8 @@
 - 提供设置页面，可控制大部分功能选项。
 
 ## 安装
+
+本插件仅保证在 QQ 9.9.38-55173 及以上版本可用，且需要 QwQNT ≥ 0.1.0。
 
 我们假设你已经安装了 QwQNT。
 
