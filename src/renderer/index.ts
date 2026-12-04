@@ -88,7 +88,7 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
               <setting-item data-direction="row">
                 <div>
                   <setting-text>rkey 服务器地址</setting-text>
-                  <span class="secondary-text">默认优先使用 QQNT 原生内核恢复被撤回的图片，此地址仅在原生下载失败时作为兜底；支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。</span>
+                  <span class="secondary-text">rkey 服务器用于获取被撤回的图片。支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。<br>（实际上这是一个备选项，仅在 QQNT 原生下载不可用时才会作为回退）</span>
                 </div>
                 <input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}"/>
               </setting-item>
@@ -102,7 +102,7 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
               <setting-item data-direction="row">
                 <div>
                   <setting-text>收到视频消息时自动预下载</setting-text>
-                  <span class="secondary-text">开启后会在新视频到达时通过 QQNT 原生内核自动预下载到本地，未点开即被撤回也可正常播放，重启 QQ 后仍保留视频封面。</span>
+                  <span class="secondary-text">开启后会在收到新视频自动预下载到本地，保证即使撤回也可播放。可能会造成额外流量消耗。</span>
                 </div>
                 <setting-switch id="switchPreDownloadVideos"></setting-switch>
               </setting-item>
@@ -111,7 +111,7 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
                 <setting-item data-direction="row">
                   <div>
                     <setting-text>视频预下载大小上限</setting-text>
-                    <span class="secondary-text">超过该大小的视频不自动预下载（撤回后仍保留封面）；填 0 表示不限制大小。更改后立即生效。</span>
+                    <span class="secondary-text">超过该大小的视频不自动预下载；填 0 表示不限制大小。更改后立即生效。</span>
                   </div>
                   <div class="input-with-suffix">
                     <input id="videoMaxSize" min="0" max="4096" class="text_color path-input number-input" type="number" value="${currentConfig.videoPreDownloadMaxSizeMB ?? 50}"/>
