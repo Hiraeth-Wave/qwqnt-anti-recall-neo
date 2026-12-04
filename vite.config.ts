@@ -10,7 +10,7 @@ const SRC_DIR = resolve(__dirname, './src');
 const OUTPUT_DIR = resolve(__dirname, './dist');
 
 const external = ['electron', ...builtinModules.flatMap(m => [m, `node:${m}`])];
-const runtimeExternal = ['level-party'];
+const runtimeExternal = ['level'];
 
 const BaseConfig = defineConfig({
   root: __dirname,

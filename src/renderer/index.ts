@@ -3,6 +3,8 @@ type DbStorageType = 'json' | 'ldb';
 interface AntiRecallConfig {
   mainColor: string;
   dbStorageType: DbStorageType;
+  preDownloadVideos: boolean;
+  videoPreDownloadMaxSizeMB: number;
   enableShadow: boolean;
   enableTip: boolean;
   isAntiRecallSelfMsg: boolean;
@@ -15,6 +17,8 @@ interface AntiRecallConfig {
 const DEFAULT_CONFIG: AntiRecallConfig = {
   mainColor: '#ff6d6d',
   dbStorageType: 'json',
+  preDownloadVideos: true,
+  videoPreDownloadMaxSizeMB: 50,
   enableShadow: true,
   enableTip: true,
   isAntiRecallSelfMsg: false,
@@ -84,10 +88,37 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
               <setting-item data-direction="row">
                 <div>
                   <setting-text>rkey 服务器地址</setting-text>
-                  <span class="secondary-text">rKey 用于获取被撤回的消息图片，内置服务器失效时可填写自建或其它服务器。更改后可能需切换聊天窗口才可完全生效。</span>
+                  <span class="secondary-text">默认优先使用 QQNT 原生内核恢复被撤回的图片，此地址仅在原生下载失败时作为兜底；支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。</span>
                 </div>
                 <input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}"/>
               </setting-item>
+            </setting-list>
+          </setting-panel>
+        </setting-section>
+
+        <setting-section data-title="媒体配置">
+          <setting-panel>
+            <setting-list data-direction="column">
+              <setting-item data-direction="row">
+                <div>
+                  <setting-text>收到视频消息时自动预下载</setting-text>
+                  <span class="secondary-text">开启后会在新视频到达时通过 QQNT 原生内核自动预下载到本地，未点开即被撤回也可正常播放，重启 QQ 后仍保留视频封面。</span>
+                </div>
+                <setting-switch id="switchPreDownloadVideos"></setting-switch>
+              </setting-item>
+
+              <div id="videoSizeSub">
+                <setting-item data-direction="row">
+                  <div>
+                    <setting-text>视频预下载大小上限</setting-text>
+                    <span class="secondary-text">超过该大小的视频不自动预下载（撤回后仍保留封面）；填 0 表示不限制大小。更改后立即生效。</span>
+                  </div>
+                  <div class="input-with-suffix">
+                    <input id="videoMaxSize" min="0" max="4096" class="text_color path-input number-input" type="number" value="${currentConfig.videoPreDownloadMaxSizeMB ?? 50}"/>
+                    <span>MB</span>
+                  </div>
+                </setting-item>
+              </div>
             </setting-list>
           </setting-panel>
         </setting-section>
@@ -184,6 +215,7 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
           .config_view .secondary-text { display: block; color: var(--text_secondary); font-size: min(var(--font_size_2), 16px); line-height: min(var(--line_height_2), 22px); margin-top: 4px; }
           .config_view .hidden { display: none !important; }
           .config_view #periodicCleanupSub.hidden { display: none !important; }
+          .config_view #videoSizeSub.hidden { display: none !important; }
           .config_view .path-input { height: 24px; border-radius: 4px; padding: 0px 6px; background-color: var(--overlay_active); transition: background-color 100ms ease-out; }
           .config_view .path-input:hover { background-color: var(--overlay_hover); }
           .config_view .rkey-input { width: 300px; }
@@ -268,6 +300,34 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
     await window.anti_recall.saveConfig(currentConfig);
   });
 
+  const switchPreDownloadVideos = menu.querySelector<HTMLElement>('#switchPreDownloadVideos');
+  const videoSizeSub = menu.querySelector<HTMLElement>('#videoSizeSub');
+  if (switchPreDownloadVideos && videoSizeSub) {
+    const enabled = currentConfig.preDownloadVideos !== false;
+    setSwitchActive(switchPreDownloadVideos, enabled);
+    videoSizeSub.classList.toggle('hidden', !enabled);
+    switchPreDownloadVideos.addEventListener('click', async () => {
+      const next = !switchPreDownloadVideos.hasAttribute('is-active');
+      setSwitchActive(switchPreDownloadVideos, next);
+      currentConfig.preDownloadVideos = next;
+      videoSizeSub.classList.toggle('hidden', !next);
+      await window.anti_recall.saveConfig(currentConfig);
+    });
+  }
+
+  const videoMaxSize = menu.querySelector<HTMLInputElement>('#videoMaxSize');
+  videoMaxSize?.addEventListener('blur', async () => {
+    const v = Number.parseFloat(videoMaxSize.value);
+    if (!Number.isFinite(v) || v < 0 || v > 4096) {
+      alert('视频大小阈值输入有误（需在 0 ~ 4096 MB 之间），将不会保存');
+      videoMaxSize.value = String(currentConfig.videoPreDownloadMaxSizeMB ?? 50);
+      return;
+    }
+    currentConfig.videoPreDownloadMaxSizeMB = Math.floor(v);
+    videoMaxSize.value = String(currentConfig.videoPreDownloadMaxSizeMB);
+    await window.anti_recall.saveConfig(currentConfig);
+  });
+
   const switchPeriodic = menu.querySelector<HTMLElement>('#switchPeriodicCleanup');
   const periodicSub = menu.querySelector<HTMLElement>('#periodicCleanupSub');
   if (switchPeriodic && periodicSub) {
@@ -347,7 +407,7 @@ async function applyCssFromConfig(): Promise<void> {
     .message-content-recalled-parent {
       border-radius: 10px;
       position: relative;
-      overflow: unset !important;
+      overflow: visible !important;
   `;
 
   if (currentConfig.enableShadow === true) {
@@ -365,12 +425,26 @@ async function applyCssFromConfig(): Promise<void> {
   css += `
     }
 
+    /* 精准解除被撤回消息内部（如文件卡片、图片/转发气泡）自带的 overflow 裁剪，不动外层滚动视口 */
+    .ml-item:has(.message-content-recalled-parent) .file-message--content,
+    .message-content-recalled-parent .file-message--content {
+      overflow: visible !important;
+    }
+
+    .forward-msg.message-content-recalled-parent,
+    .multi-forward-msg.message-content-recalled-parent {
+      border-radius: 10px;
+      margin: ${currentConfig.enableShadow === true ? '4px 3px 25px' : '4px 0px 15px'} !important;
+      ${currentConfig.enableShadow === true ? `box-shadow: 0px 0px 8px 5px ${currentConfig.mainColor} !important;` : ''}
+    }
+
     .recalledNoMargin { margin-top: 0px !important; }
 
     .message-content-recalled {
       position: absolute;
       top: calc(100% + 6px);
       left: 0;
+      z-index: 10;
       font-size: 12px;
       white-space: nowrap;
       background-color: var(--background-color-05);
@@ -446,12 +520,15 @@ async function markRecalledInView(): Promise<void> {
     if (!recalledIds.some(x => x === id)) continue;
 
     try {
+      const forwardEl = item.querySelector<HTMLElement>('.multi-forward-msg, .forward-msg');
       const a = item.querySelector<HTMLElement>(`div[id='${id}-msgContainerMsgContent']`);
       const b = item.querySelector<HTMLElement>(`div[id='${id}-msgContent']`);
       const c = item.querySelector<HTMLElement>(`div[id='ml-${id}']`)?.querySelector<HTMLElement>('.msg-content-container');
       const d = item.querySelector<HTMLElement>(`div[id='ark-msg-content-container_${id}']`);
 
-      if (a) {
+      if (forwardEl && !forwardEl.classList.contains('gray-tip-message')) {
+        await markRecalled(forwardEl);
+      } else if (a) {
         if (a.classList.contains('gray-tip-message')) continue;
         await markRecalled(a);
       } else if (b?.parentElement) {
@@ -476,6 +553,13 @@ async function markRecalledInView(): Promise<void> {
 }
 
 async function markRecalledById(msgId: string): Promise<void> {
+  const item = document.querySelector<HTMLElement>(`.ml-item[id='${msgId}']`);
+  const forwardEl = item?.querySelector<HTMLElement>('.multi-forward-msg, .forward-msg');
+  if (forwardEl && !forwardEl.classList.contains('gray-tip-message')) {
+    await markRecalled(forwardEl);
+    return;
+  }
+
   const t = document.getElementById(`${msgId}-msgContainerMsgContent`);
   const p = document.getElementById(`${msgId}-msgContent`);
   const r = document.getElementById(`ml-${msgId}`)?.querySelector<HTMLElement>('.msg-content-container');
@@ -506,18 +590,20 @@ async function markRecalledById(msgId: string): Promise<void> {
     return;
   }
 
-  const bySelector = document.querySelector<HTMLElement>(`.ml-item[id='${msgId}'] .msg-content-container`);
+  const bySelector = item?.querySelector<HTMLElement>('.msg-content-container') ??
+    item?.querySelector<HTMLElement>('.file-message--content');
   if (bySelector) await markRecalled(bySelector);
 }
 
 async function markRecalled(container: HTMLElement): Promise<void> {
   if (!container) return;
 
-  const existing = container.querySelector('.message-content-recalled');
-  if (existing) return;
+  const hasParentClass = container.classList.contains('message-content-recalled-parent');
+  const existingTip = container.querySelector('.message-content-recalled');
+  if (hasParentClass && (!currentConfig.enableTip || existingTip)) return;
 
   container.classList.add('message-content-recalled-parent');
-  if (currentConfig.enableTip === true) {
+  if (currentConfig.enableTip === true && !existingTip) {
     const tip = document.createElement('div');
     tip.innerText = '已撤回';
     tip.classList.add('message-content-recalled');
