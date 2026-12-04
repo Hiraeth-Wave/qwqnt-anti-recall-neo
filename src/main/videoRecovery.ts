@@ -7,6 +7,7 @@ import {
   waitForNativeDownload,
 } from './nativeMedia';
 import { isValidImageFile } from './imageRecovery';
+import type { Logger } from './logger';
 
 export const VIDEO_THUMB_SIZES = [0, 198, 720] as const;
 const MIN_VIDEO_BYTES = 128;
@@ -317,9 +318,9 @@ export class VideoRecoveryManager {
   private activeCount = 0;
   private queuedKeys = new Set<string>();
   private pendingTimers = new Set<ReturnType<typeof setTimeout>>();
-  private log: (...args: unknown[]) => void;
+  private log: Logger;
 
-  constructor(dataDir: string, log: (...args: unknown[]) => void) {
+  constructor(dataDir: string, log: Logger) {
     this.imagesDir = path.join(dataDir, 'images');
     this.log = log;
   }
@@ -353,7 +354,7 @@ export class VideoRecoveryManager {
 
       const fileSize = Number(video.fileSize ?? 0);
       if (this.maxSizeBytes > 0 && Number.isFinite(fileSize) && fileSize > this.maxSizeBytes) {
-        this.log(`[VideoPreload] Skip over size limit: msgId=${msgId}, size=${fileSize}B > ${this.maxSizeBytes}B`);
+        this.log.debug(`[VideoPreload] 跳过超过大小限制的消息：msgId=${msgId}，大小=${fileSize}B > ${this.maxSizeBytes}B`);
         this.rememberKey(key);
         continue;
       }
@@ -435,7 +436,7 @@ export class VideoRecoveryManager {
         continue;
       }
 
-      this.log(`[VideoPreload] Dispatched msgId=${task.msgRecord.msgId} size=${task.fileSize}B`);
+      this.log.debug(`[VideoPreload] 已派发 msgId=${task.msgRecord.msgId} 大小=${task.fileSize}B`);
       void waitForNativeDownload({
         msgId: String(task.msgRecord.msgId),
         elementId: String(task.el.elementId),
@@ -445,7 +446,7 @@ export class VideoRecoveryManager {
       })
         .then(res => {
           if (res.ok) {
-            this.log(`[VideoPreload] Completed msgId=${task.msgRecord.msgId} -> ${res.filePath}`);
+            this.log.debug(`[VideoPreload] 已完成 msgId=${task.msgRecord.msgId} -> ${res.filePath}`);
           }
         })
         .catch(() => {})

@@ -14,6 +14,7 @@ import {
   mergeVideoFields,
   prepareRecordVideoForStorage,
 } from './videoRecovery';
+import { createLogger, type LogLevel } from './logger';
 
 type DbStorageType = 'json' | 'ldb';
 type EffectiveStorage = 'json' | 'level';
@@ -32,6 +33,9 @@ interface AntiRecallConfig {
   enablePeriodicCleanup: boolean;
   maxMsgSaveLimit: number;
   deleteMsgCountPerTime: number;
+  logLevel: LogLevel;
+  logToFile: boolean;
+  logFileMaxSizeMB: number;
 }
 
 interface CachedMsgRecord {
@@ -46,8 +50,6 @@ interface PatchedWindowMeta {
   lastNtApiChannel?: string;
   lastNtApiEventName?: string;
 }
-
-console.log('%c[Anti-Recall-Neo]', 'background:#ffdc00;color:#000000D9;padding:2px 4px;border-radius:4px;', 'Main loaded');
 
 const PLUGIN_ID = 'qwqnt-anti-recall-neo';
 
@@ -69,33 +71,11 @@ const imagesDir = path.join(dataDir, 'images');
 const jsonDbPath = path.join(dataDir, 'qq-recalled-db.json');
 const levelDbPath = path.join(dataDir, 'qq-recalled-db.ldb');
 const logFilePath = path.join(dataDir, 'anti-recall.log');
+const logger = createLogger(logFilePath);
 
-function formatLogArg(arg: unknown): string {
-  if (typeof arg === 'string') return arg;
-  if (arg instanceof Error) return `${arg.name}: ${arg.message}`;
-  try {
-    return JSON.stringify(arg);
-  } catch {
-    return String(arg);
-  }
-}
-
-function log(...args: unknown[]): void {
-  console.log('\x1B[32m%s\x1B[0m', 'Anti-Recall-Neo:', ...args);
-  try {
-    if (fs.existsSync(logFilePath) && fs.statSync(logFilePath).size > 512 * 1024) {
-      fs.renameSync(logFilePath, `${logFilePath}.old`);
-    }
-    const line = `${new Date().toISOString()} ${args.map(formatLogArg).join(' ')}\n`;
-    fs.appendFileSync(logFilePath, line, 'utf-8');
-  } catch {
-    // ignore file logging errors
-  }
-}
-
-setNativeMediaLogger(log);
-const imageRecovery = new ImageRecoveryManager(dataDir, log);
-const videoRecovery = new VideoRecoveryManager(dataDir, log);
+setNativeMediaLogger(logger);
+const imageRecovery = new ImageRecoveryManager(dataDir, logger);
+const videoRecovery = new VideoRecoveryManager(dataDir, logger);
 const recentRecallLogMap = new Map<string, number>();
 
 const DEFAULT_CONFIG: AntiRecallConfig = {
@@ -112,9 +92,32 @@ const DEFAULT_CONFIG: AntiRecallConfig = {
   enablePeriodicCleanup: true,
   maxMsgSaveLimit: 10_000,
   deleteMsgCountPerTime: 500,
+  logLevel: 'info',
+  logToFile: true,
+  logFileMaxSizeMB: 5,
 };
 
 let config: AntiRecallConfig = { ...DEFAULT_CONFIG };
+
+function syncLoggerConfig(): void {
+  logger.configure({
+    level: config.logLevel ?? 'info',
+    toFile: config.logToFile !== false,
+    maxFileSizeMB: config.logFileMaxSizeMB ?? 5,
+  });
+}
+
+function normalizeLogConfig(): void {
+  if (!['debug', 'info', 'warn', 'error'].includes(config.logLevel)) config.logLevel = 'info';
+  if (config.logToFile == null) config.logToFile = true;
+  if (
+    !Number.isFinite(config.logFileMaxSizeMB) ||
+    config.logFileMaxSizeMB < 1 ||
+    config.logFileMaxSizeMB > 1024
+  ) {
+    config.logFileMaxSizeMB = 5;
+  }
+}
 
 let effectiveStorage: EffectiveStorage = 'json';
 let levelDb: any = null;
@@ -157,11 +160,11 @@ async function tryOpenLevelDb(): Promise<boolean> {
     const LevelCtor = mod.Level ?? mod.default;
     levelDb = new LevelCtor(levelDbPath, { valueEncoding: 'utf8' });
     effectiveStorage = 'level';
-    log('Using LevelDB storage:', levelDbPath);
+    logger.info('正在使用 LevelDB 存储：', levelDbPath);
     return true;
   } catch (e: any) {
     levelError = e?.message ?? String(e);
-    log('LevelDB unavailable:', levelError);
+    logger.warn('LevelDB 不可用：', levelError);
     return false;
   }
 }
@@ -199,7 +202,7 @@ async function ensureStorageReady(): Promise<void> {
     if (!ok) {
       effectiveStorage = 'json';
       await ensureJsonDbLoaded();
-      log('LevelDB failed, using JSON storage');
+      logger.warn('LevelDB 启动失败，改用 JSON 存储');
     }
     return;
   }
@@ -226,7 +229,7 @@ async function saveToDb(record: CachedMsgRecord, overwrite = false): Promise<voi
     try {
       await levelDb.put(storableRecord.id, JSON.stringify(storableRecord));
     } catch (e) {
-      log('Failed saving record to LevelDB:', storableRecord.id, e);
+      logger.error('保存记录到 LevelDB 失败：', storableRecord.id, e);
     }
     return;
   }
@@ -471,7 +474,7 @@ function pushLateImageRefreshToWindow(
       meta.originalSend('LiteLoader.anti_recall.mainWindow.recallTip', msgId);
     }
   } catch (e) {
-    log('Failed pushing late image refresh to window:', e);
+    logger.warn('向窗口推送延迟图片刷新失败：', e);
   }
 }
 
@@ -553,7 +556,7 @@ function setupIpcDownloadAssist(): void {
     });
   }
 
-  log('Installed IPC recalled-media download assist via qwqnt-ipc-interceptor');
+  logger.info('已安装基于 qwqnt-ipc-interceptor 的撤回媒体下载辅助');
 }
 
 function patchWindow(win: Electron.BrowserWindow): void {
@@ -653,7 +656,7 @@ function patchWindow(win: Electron.BrowserWindow): void {
                   void saveToDb(updatedRec, true);
                 }
 
-                log(`Detected recall, intercepted and recovered from ${found.source} (msgId=${msgId})`);
+                logger.debug(`检测到撤回，已从 ${found.source} 拦截并恢复（msgId=${msgId}）`);
                 applyRecoveredMsgToSlot(recalledSlot, recovered);
               }),
             );
@@ -702,7 +705,7 @@ function patchWindow(win: Electron.BrowserWindow): void {
                     const firstKey = recentRecallLogMap.keys().next().value;
                     if (firstKey) recentRecallLogMap.delete(firstKey);
                   }
-                  log('Detected recall, intercepted:', recallId);
+                  logger.debug('检测到撤回，已拦截：', recallId);
                 }
               } else if (item?.msgId) {
                 upsertMsgFlowCache(item);
@@ -780,10 +783,10 @@ function patchWindow(win: Electron.BrowserWindow): void {
         }
       }
     } catch (e) {
-      log(
-        'Anti-Recall-Neo Error: ',
+      logger.error(
+        '发生错误：',
         e,
-        'Please report this to https://github.com/Hiraeth-Wave/qwqnt-anti-recall-neo/issues, thank you',
+        '请前往 https://github.com/Hiraeth-Wave/qwqnt-anti-recall-neo/issues 反馈，谢谢',
       );
     }
 
@@ -793,7 +796,7 @@ function patchWindow(win: Electron.BrowserWindow): void {
   if (wc.__qqntim_original_object) wc.__qqntim_original_object.send = wrappedSend;
   else wc.send = wrappedSend;
 
-  log('Anti-Recall-Neo patched for window:', win.id);
+  logger.info('已为窗口打补丁：', win.id);
 }
 
 function registerIpcHandlers(): void {
@@ -805,6 +808,8 @@ function registerIpcHandlers(): void {
 
     if (config.dbStorageType !== 'ldb' && prevStorage === 'ldb') closeLevelDb();
     syncImageRecoveryConfig();
+    normalizeLogConfig();
+    syncLoggerConfig();
     broadcast('LiteLoader.anti_recall.mainWindow.repatchCss');
 
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
@@ -888,7 +893,10 @@ async function init(): Promise<void> {
   if (config.enablePeriodicCleanup == null) config.enablePeriodicCleanup = true;
   if (config.maxMsgSaveLimit == null) config.maxMsgSaveLimit = 10_000;
   if (config.deleteMsgCountPerTime == null) config.deleteMsgCountPerTime = 500;
+  normalizeLogConfig();
 
+  syncLoggerConfig();
+  logger.info('主进程已加载');
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
 
   syncImageRecoveryConfig();

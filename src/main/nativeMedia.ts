@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { ipcMain, webContents } from 'electron';
+import type { Logger } from './logger';
 
 export const RICH_MEDIA_DOWNLOAD_TYPE = {
   ORIGINAL: 1,
@@ -38,18 +39,21 @@ const RETRY_INTERVAL_MS = 1000;
 let cachedSession: any = null;
 let lastAttemptAt = 0;
 let lastSessionError = '';
-let nativeLogFn: ((...args: unknown[]) => void) | null = null;
+const fallbackLogger: Logger = {
+  debug: (...args) => console.debug('\x1B[90m%s\x1B[0m', '[Anti-Recall-Neo] [NativeMedia]', ...args),
+  info: (...args) => console.log('\x1B[32m%s\x1B[0m', '[Anti-Recall-Neo] [NativeMedia]', ...args),
+  warn: (...args) => console.warn('\x1B[33m%s\x1B[0m', '[Anti-Recall-Neo] [NativeMedia]', ...args),
+  error: (...args) => console.error('\x1B[31m%s\x1B[0m', '[Anti-Recall-Neo] [NativeMedia]', ...args),
+  configure: () => {},
+};
+
+let logger: Logger = fallbackLogger;
+
+export function setNativeMediaLogger(fn: Logger): void {
+  logger = fn;
+}
 
 const activeWaiters = new Set<DownloadWaiter>();
-
-export function setNativeMediaLogger(fn: (...args: unknown[]) => void): void {
-  nativeLogFn = fn;
-}
-
-function log(...args: unknown[]): void {
-  if (nativeLogFn) nativeLogFn('[NativeMedia]', ...args);
-  else console.log('\x1B[32m%s\x1B[0m', 'Anti-Recall [NativeMedia]:', ...args);
-}
 
 function getNodeRequire(): NodeRequire | null {
   try {
@@ -129,13 +133,13 @@ export function getNTWrapperSession(): any {
 
     cachedSession = session;
     lastSessionError = '';
-    log('Connected to native NTWrapperSession:', SESSION_ID);
+    logger.info('[NativeMedia] 已连接原生 NTWrapperSession：', SESSION_ID);
     return cachedSession;
   } catch (e: any) {
     const msg = e?.message ?? String(e);
     if (msg !== lastSessionError) {
       lastSessionError = msg;
-      log('Native NTWrapperSession not ready:', msg);
+      logger.warn('[NativeMedia] 原生 NTWrapperSession 尚未就绪：', msg);
     }
     return null;
   }
@@ -327,7 +331,7 @@ function dispatchNtApiIpcFallback(cmdName: string, payloadArg: Record<string, un
       return true;
     }
   } catch (e) {
-    log('IPC fallback failed for', cmdName, e);
+    logger.warn('[NativeMedia] IPC 回退失败：', cmdName, e);
   }
   return false;
 }
@@ -367,7 +371,7 @@ export function triggerDownloadRichMediaInVisit(
         return true;
       }
     } catch (e: any) {
-      log('Native downloadRichMediaInVisit error:', e?.message ?? e);
+      logger.warn('[NativeMedia] 原生 downloadRichMediaInVisit 出错：', e?.message ?? e);
       if (String(e?.message ?? '').includes('not valid') || String(e?.message ?? '').includes('session')) {
         resetNTWrapperSession();
       }
@@ -411,7 +415,7 @@ export function triggerDownloadRichMedia(
         return true;
       }
     } catch (e: any) {
-      log('Native downloadRichMedia error:', e?.message ?? e);
+      logger.warn('[NativeMedia] 原生 downloadRichMedia 出错：', e?.message ?? e);
       if (String(e?.message ?? '').includes('not valid') || String(e?.message ?? '').includes('session')) {
         resetNTWrapperSession();
       }

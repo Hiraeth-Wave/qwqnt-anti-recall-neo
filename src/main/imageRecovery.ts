@@ -8,6 +8,7 @@ import {
   triggerDownloadRichMediaInVisit,
   waitForNativeDownload,
 } from './nativeMedia';
+import type { Logger } from './logger';
 
 const LEGACY_IMAGE_ORIGIN = 'https://gchat.qpic.cn';
 const NT_IMAGE_ORIGIN = 'https://multimedia.nt.qq.com.cn';
@@ -246,9 +247,9 @@ class RKeyManager {
   private rkeyData: RKeyData = { group_rkey: '', private_rkey: '', expired_time: 0 };
   private endpointFailUntil = new Map<string, number>();
   private inFlight: Promise<RKeyData> | null = null;
-  private log: (...args: unknown[]) => void;
+  private log: Logger;
 
-  constructor(log: (...args: unknown[]) => void) {
+  constructor(log: Logger) {
     this.log = log;
   }
 
@@ -295,14 +296,14 @@ class RKeyManager {
           if (!parsed) throw new Error('invalid rkey response format');
           this.rkeyData = parsed;
           this.endpointFailUntil.delete(url);
-          this.log('Updated rkey from', url);
+          this.log.debug('已更新 rkey，来源：', url);
           return this.rkeyData;
         } finally {
           clearTimeout(timer);
         }
       } catch (e: any) {
         this.endpointFailUntil.set(url, now + RKEY_FAIL_COOLDOWN_MS);
-        this.log('RKey fetch failed (will cool down 5m):', url, e?.message ?? String(e));
+        this.log.warn('rkey 获取失败（将冷却 5 分钟）：', url, e?.message ?? String(e));
       }
     }
 
@@ -318,11 +319,11 @@ export class ImageRecoveryManager {
   private preDownloadQueue: Array<{ msgRecord: any; el: any }> = [];
   private preDownloading = 0;
   private preDownloadedKeys = new Set<string>();
-  private log: (...args: unknown[]) => void;
+  private log: Logger;
 
-  constructor(dataDir: string, log?: (...args: unknown[]) => void) {
+  constructor(dataDir: string, log: Logger) {
     this.imagesDir = path.join(dataDir, 'images');
-    this.log = log ?? ((...args: unknown[]) => console.log('\x1B[32m%s\x1B[0m', 'Anti-Recall:', ...args));
+    this.log = log;
     this.rkeyManager = new RKeyManager(this.log);
   }
 
@@ -348,9 +349,9 @@ export class ImageRecoveryManager {
     try {
       if (!app.isReady()) await app.whenReady();
       await getNetSession().setProxy(proxyConfig);
-      this.log('Applied proxy setting:', proxyConfig.mode, url || '');
+      this.log.info('已应用代理设置：', proxyConfig.mode, url || '');
     } catch (e) {
-      this.log('Failed to apply proxy setting:', proxyConfig.mode, url, e);
+      this.log.warn('应用代理设置失败：', proxyConfig.mode, url, e);
     }
   }
 
@@ -546,7 +547,7 @@ export class ImageRecoveryManager {
     const backupPath = this.findBackupImage(msgId, idx, pic);
     if (backupPath) {
       const restored = this.restoreFileToSourcePath(backupPath, originalSourcePath);
-      this.log('Restored recalled image from data dir backup:', backupPath);
+      this.log.debug('已从数据目录备份恢复撤回图片：', backupPath);
       return { recovered: true, elementId, resolvedPath: restored, source: 'backup' };
     }
 
@@ -614,7 +615,7 @@ export class ImageRecoveryManager {
         if (this.saveImagesToDataDir) {
           this.copyFileToBackupDir(finalPath, msgId, idx, pic);
         }
-        this.log(`Native download succeeded (${attempt.source}) msgId=${msgId} ->`, finalPath);
+        this.log.debug(`原生下载成功（${attempt.source}）msgId=${msgId} ->`, finalPath);
         return { recovered: true, elementId, resolvedPath: finalPath, source: attempt.source };
       }
     }
@@ -627,7 +628,7 @@ export class ImageRecoveryManager {
         if (this.saveImagesToDataDir) {
           this.saveBufferToBackupDir(httpBuf, msgId, idx, pic, targetPath);
         }
-        this.log(`HTTP download succeeded msgId=${msgId} ->`, targetPath);
+        this.log.debug(`HTTP 下载成功 msgId=${msgId} ->`, targetPath);
         return { recovered: true, elementId, resolvedPath: targetPath, source: 'http' };
       }
     }
@@ -649,11 +650,11 @@ export class ImageRecoveryManager {
       if (this.saveImagesToDataDir) {
         this.copyFileToBackupDir(finalPath, msgId, idx, pic);
       }
-      this.log(`Recovered recalled image from local QQ thumb cache msgId=${msgId}:`, rescuePath);
+      this.log.debug(`已从 QQ 本地缩略图缓存恢复撤回图片 msgId=${msgId}：`, rescuePath);
       return { recovered: true, elementId, resolvedPath: finalPath, source: 'local-thumb' };
     }
 
-    this.log(`Unable to recover image msgId=${msgId} elementId=${elementId} sourcePath=${originalSourcePath}`);
+    this.log.error(`无法恢复图片 msgId=${msgId} elementId=${elementId} sourcePath=${originalSourcePath}`);
     return { recovered: false, elementId, source: 'none' };
   }
 
@@ -842,7 +843,7 @@ export class ImageRecoveryManager {
       fs.copyFileSync(validSrcPath, targetSourcePath);
       if (isValidImageFile(targetSourcePath)) return targetSourcePath;
     } catch (e) {
-      this.log('Could not copy image to original sourcePath, using direct path:', validSrcPath, e);
+      this.log.warn('无法复制图片到原始 sourcePath，改用直接路径：', validSrcPath, e);
     }
     return validSrcPath;
   }
@@ -863,10 +864,10 @@ export class ImageRecoveryManager {
       const out = this.getBackupOutputPath(msgId, idx, pic, srcFile);
       if (!isValidImageFile(out)) {
         fs.copyFileSync(srcFile, out);
-        this.log('Saved recalled image to data dir:', out);
+        this.log.debug('已将撤回图片保存到数据目录：', out);
       }
     } catch (e) {
-      this.log('Failed to copy image to data dir:', e);
+      this.log.warn('复制图片到数据目录失败：', e);
     }
   }
 
@@ -877,10 +878,10 @@ export class ImageRecoveryManager {
       const out = this.getBackupOutputPath(msgId, idx, pic, refPath, detectImageExt(buf));
       if (!isValidImageFile(out)) {
         fs.writeFileSync(out, buf);
-        this.log('Saved recalled image to data dir:', out);
+        this.log.debug('已将撤回图片保存到数据目录：', out);
       }
     } catch (e) {
-      this.log('Failed to save image buffer to data dir:', e);
+      this.log.warn('保存图片数据到数据目录失败：', e);
     }
   }
 
@@ -894,7 +895,7 @@ export class ImageRecoveryManager {
       fs.writeFileSync(target, buf);
       if (isValidImageFile(target)) return target;
     } catch (e) {
-      this.log('Failed writing to sourcePath, falling back to imagesDir:', target, e);
+      this.log.warn('写入 sourcePath 失败，回退到 imagesDir：', target, e);
     }
 
     try {
@@ -902,7 +903,7 @@ export class ImageRecoveryManager {
       fs.writeFileSync(fallbackPath, buf);
       if (isValidImageFile(fallbackPath)) return fallbackPath;
     } catch (e) {
-      this.log('Failed writing fallback image:', fallbackPath, e);
+      this.log.error('写入回退图片失败：', fallbackPath, e);
     }
     return null;
   }
@@ -959,9 +960,9 @@ export class ImageRecoveryManager {
       try {
         const buf = await this.httpGetBuffer(url);
         if (isValidImageBuffer(buf)) return buf;
-        this.log('HTTP response is not a valid image (expired or invalid rkey):', url, 'bytes=', buf.length);
+        this.log.warn('HTTP 响应不是有效图片（rkey 已过期或无效）：', url, '字节数=', buf.length);
       } catch (e: any) {
-        this.log('HTTP download failed:', url, e?.message ?? String(e));
+        this.log.warn('HTTP 下载失败：', url, e?.message ?? String(e));
       }
     }
     return null;

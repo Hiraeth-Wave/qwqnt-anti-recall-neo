@@ -1,4 +1,5 @@
 type DbStorageType = 'json' | 'ldb';
+type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 interface AntiRecallConfig {
   mainColor: string;
@@ -14,6 +15,9 @@ interface AntiRecallConfig {
   rkeyServerUrl: string;
   proxyMode: 'off' | 'system' | 'custom';
   proxyUrl: string;
+  logLevel: LogLevel;
+  logToFile: boolean;
+  logFileMaxSizeMB: number;
 }
 
 const DEFAULT_CONFIG: AntiRecallConfig = {
@@ -30,10 +34,42 @@ const DEFAULT_CONFIG: AntiRecallConfig = {
   rkeyServerUrl: 'https://llob.linyuchen.net/rkey',
   proxyMode: 'system',
   proxyUrl: '',
+  logLevel: 'info',
+  logToFile: true,
+  logFileMaxSizeMB: 5,
 };
 
 let recalledIds: string[] = [];
 let currentConfig: AntiRecallConfig = { ...DEFAULT_CONFIG };
+
+const LOG_LEVEL_WEIGHT: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
+const LOG_LEVEL_LABEL: Record<LogLevel, string> = { debug: 'DBG', info: 'INF', warn: 'WRN', error: 'ERR' };
+const LOG_LEVEL_STYLE: Record<LogLevel, string> = {
+  debug: 'color:#999999',
+  info: 'color:#3fb950',
+  warn: 'color:#d29922',
+  error: 'color:#f85149',
+};
+
+function formatConsoleTime(date: Date): string {
+  const pad = (value: number, length = 2): string => String(value).padStart(length, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+}
+
+function writeLog(level: LogLevel, ...args: unknown[]): void {
+  if (LOG_LEVEL_WEIGHT[level] < LOG_LEVEL_WEIGHT[currentConfig.logLevel ?? 'info']) return;
+  const method =
+    level === 'debug' ? console.debug : level === 'warn' ? console.warn : level === 'error' ? console.error : console.log;
+  const prefix = `[${formatConsoleTime(new Date())} ${LOG_LEVEL_LABEL[level]}] [Anti-Recall-Neo]`;
+  method('%c%s', LOG_LEVEL_STYLE[level], prefix, ...args);
+}
+
+const logger = {
+  debug: (...args: unknown[]) => writeLog('debug', ...args),
+  info: (...args: unknown[]) => writeLog('info', ...args),
+  warn: (...args: unknown[]) => writeLog('warn', ...args),
+  error: (...args: unknown[]) => writeLog('error', ...args),
+};
 
 function waitForHakoGlobals(): void {
   const hasRendererEvents = typeof (globalThis as any).RendererEvents !== 'undefined';
@@ -66,7 +102,7 @@ async function registerSettingsPage(): Promise<void> {
     const view = await PluginSettings.renderer.registerPluginSettings(__self.meta.packageJson);
     await renderSettings(view);
   } catch (e) {
-    console.error('[Anti-Recall-Neo] 注册设置页失败:', e);
+    logger.error('注册设置页失败：', e);
   }
 }
 
@@ -301,6 +337,64 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 				</setting-list>
 			</setting-panel>
 		</setting-section>
+		<setting-section data-title="日志配置">
+			<setting-panel>
+				<setting-list data-direction="column">
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								日志等级
+							</setting-text>
+							<span class="secondary-text">
+								低于所选等级的日志不会输出。更改后立即生效。
+							</span>
+						</div>
+						<setting-select id="logLevelSelect">
+							<setting-option data-value="debug">
+								Debug
+							</setting-option>
+							<setting-option data-value="info">
+								Info
+							</setting-option>
+							<setting-option data-value="warn">
+								Warning
+							</setting-option>
+							<setting-option data-value="error">
+								Error
+							</setting-option>
+						</setting-select>
+					</setting-item>
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								将日志写入到文件
+							</setting-text>
+							<span class="secondary-text">
+								日志将写入插件数据目录下的 anti-recall.log。更改后立即生效。
+							</span>
+						</div>
+						<setting-switch id="switchLogToFile">
+						</setting-switch>
+					</setting-item>
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								日志文件上限
+							</setting-text>
+							<span class="secondary-text">
+								超过上限后将轮转旧日志为 anti-recall.log.old。更改后立即生效。
+							</span>
+						</div>
+						<div class="input-with-suffix">
+							<input id="logFileMaxSize" min="1" max="1024" class="text_color path-input number-input" type="number" value="${currentConfig.logFileMaxSizeMB ?? 5}" />
+							<span>
+								MB
+							</span>
+						</div>
+					</setting-item>
+				</setting-list>
+			</setting-panel>
+		</setting-section>
 		<style>
 			.config_view { margin: 20px; }
 			.config_view .secondary-text { display: block; color: var(--text_secondary); font-size: min(var(--font_size_2), 16px); line-height: min(var(--line_height_2), 22px); margin-top: 4px; }
@@ -318,7 +412,8 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 			.config_view .pick-color::-webkit-color-swatch-wrapper { padding: 2px; }
 			.config_view .pick-color::-webkit-color-swatch { border: none; border-radius: 2px; }
 			.config_view #dbStorageTypeSelect::after,
-			.config_view #proxyModeSelect::after {
+			.config_view #proxyModeSelect::after,
+			.config_view #logLevelSelect::after {
 			  content: ''; position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
 			  width: 16px; height: 16px; pointer-events: none; background-color: var(--icon_primary);
 			  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M12 6L8 10L4 6' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 16px no-repeat;
@@ -493,6 +588,44 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
     });
   }
 
+  const logLevelSelect = menu.querySelector<HTMLElement>('#logLevelSelect');
+  if (logLevelSelect) {
+    const levels: LogLevel[] = ['debug', 'info', 'warn', 'error'];
+    const currentLevel = levels.includes(currentConfig.logLevel) ? currentConfig.logLevel : 'info';
+    menu.querySelectorAll<HTMLElement>('#logLevelSelect setting-option').forEach(o => {
+      o.toggleAttribute('is-selected', o.getAttribute('data-value') === currentLevel);
+    });
+    logLevelSelect.addEventListener('selected', async e => {
+      const value = (e as CustomEvent<{ name: string; value: string }>).detail?.value;
+      currentConfig.logLevel = levels.includes(value as LogLevel) ? (value as LogLevel) : 'info';
+      await window.anti_recall.saveConfig(currentConfig);
+    });
+  }
+
+  const switchLogToFile = menu.querySelector<HTMLElement>('#switchLogToFile');
+  if (switchLogToFile) {
+    setSwitchActive(switchLogToFile, currentConfig.logToFile !== false);
+    switchLogToFile.addEventListener('click', async () => {
+      const next = !switchLogToFile.hasAttribute('is-active');
+      setSwitchActive(switchLogToFile, next);
+      currentConfig.logToFile = next;
+      await window.anti_recall.saveConfig(currentConfig);
+    });
+  }
+
+  const logFileMaxSize = menu.querySelector<HTMLInputElement>('#logFileMaxSize');
+  logFileMaxSize?.addEventListener('blur', async () => {
+    const v = Number.parseFloat(logFileMaxSize.value);
+    if (!Number.isFinite(v) || v < 1 || v > 1024) {
+      alert('日志文件上限输入有误（需在 1 ~ 1024 MB 之间），将不会保存');
+      logFileMaxSize.value = String(currentConfig.logFileMaxSizeMB ?? 5);
+      return;
+    }
+    currentConfig.logFileMaxSizeMB = Math.floor(v);
+    logFileMaxSize.value = String(currentConfig.logFileMaxSizeMB);
+    await window.anti_recall.saveConfig(currentConfig);
+  });
+
   container.appendChild(menu);
 }
 
@@ -591,7 +724,7 @@ async function setupMainWindowPatches(): Promise<void> {
   });
 
   window.anti_recall.recallTip((_evt, msgId) => {
-    console.log('[Anti-Recall-Neo]', '尝试反撤回消息ID', msgId);
+    logger.debug('尝试反撤回消息ID', msgId);
     void markRecalledById(String(msgId));
   });
 
@@ -621,7 +754,7 @@ async function setupMainWindowPatches(): Promise<void> {
     const msgList = document.querySelector('.ml-list.list');
     if (!msgList) return;
     clearInterval(timer);
-    console.log('[Anti-Recall-Neo]', '检测到聊天区域，已在当前页面加载反撤回');
+    logger.info('检测到聊天区域，已在当前页面加载反撤回');
     observer.observe(msgList, { childList: true, subtree: true });
   }, 100);
 }
@@ -665,7 +798,7 @@ async function markRecalledInView(): Promise<void> {
         if (fallback) await markRecalled(fallback);
       }
     } catch (e) {
-      console.log('[Anti-Recall-Neo]', '反撤回消息时出错', e);
+      logger.error('反撤回消息时出错：', e);
     }
   }
 }
