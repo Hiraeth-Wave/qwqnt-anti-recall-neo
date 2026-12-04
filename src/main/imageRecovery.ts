@@ -19,6 +19,7 @@ const RKEY_TIMEOUT_MS = 3000;
 const NET_SESSION_PARTITION = 'anti-recall-net';
 
 export type ProxyMode = 'off' | 'system' | 'custom';
+export type ImageRecoveryMode = 'rkey' | 'preload';
 
 let netSession: Electron.Session | null = null;
 
@@ -314,6 +315,7 @@ class RKeyManager {
 export class ImageRecoveryManager {
   private rkeyManager: RKeyManager;
   private imagesDir: string;
+  private mode: ImageRecoveryMode = 'rkey';
   private saveImagesToDataDir = false;
   private inFlight = new Map<string, Promise<ImageRecoveryResult>>();
   private preDownloadQueue: Array<{ msgRecord: any; el: any }> = [];
@@ -328,11 +330,13 @@ export class ImageRecoveryManager {
   }
 
   configure(opts: {
+    mode?: ImageRecoveryMode;
     saveImagesToDataDir: boolean;
     rkeyServerUrl?: string;
     proxyMode?: ProxyMode;
     proxyUrl?: string;
   }): void {
+    this.mode = opts.mode === 'preload' ? 'preload' : 'rkey';
     this.saveImagesToDataDir = Boolean(opts.saveImagesToDataDir);
     this.rkeyManager.setCustomUrl(opts.rkeyServerUrl ?? '');
     void this.applyProxy(opts.proxyMode ?? 'system', opts.proxyUrl ?? '');
@@ -363,7 +367,7 @@ export class ImageRecoveryManager {
    * Non-blocking background pre-download for incoming images (when enabled in settings).
    */
   enqueuePreDownload(msgRecord: any): void {
-    if (!Array.isArray(msgRecord?.elements)) return;
+    if (this.mode !== 'preload' || !Array.isArray(msgRecord?.elements)) return;
     const msgId = String(msgRecord?.msgId ?? '');
     if (!msgId) return;
 
@@ -389,6 +393,7 @@ export class ImageRecoveryManager {
   }
 
   private pumpPreDownloadQueue(): void {
+    if (this.mode !== 'preload') return;
     const MAX_CONCURRENT = 3;
     while (this.preDownloading < MAX_CONCURRENT && this.preDownloadQueue.length > 0) {
       const task = this.preDownloadQueue.shift();
@@ -928,8 +933,8 @@ export class ImageRecoveryManager {
                 urls.push(NT_IMAGE_ORIGIN + originImageUrl.replace('&spec=0', '&spec=720'));
               }
             } else {
-              const rkeys = await this.rkeyManager.getRkey();
-              rkey = appid === '1406' ? rkeys.private_rkey : rkeys.group_rkey;
+              const rkeys = this.mode === 'rkey' ? await this.rkeyManager.getRkey() : null;
+              rkey = appid === '1406' ? (rkeys?.private_rkey ?? '') : (rkeys?.group_rkey ?? '');
               if (rkey) {
                 urls.push(NT_IMAGE_ORIGIN + originImageUrl + rkey);
                 if (originImageUrl.includes('&spec=0')) {

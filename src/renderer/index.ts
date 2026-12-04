@@ -1,12 +1,14 @@
 type DbStorageType = 'json' | 'ldb';
 type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 type VideoRecoveryMode = 'url' | 'preload';
+type ImageRecoveryMode = 'rkey' | 'preload';
 
 interface AntiRecallConfig {
   mainColor: string;
   dbStorageType: DbStorageType;
   videoRecoveryMode: VideoRecoveryMode;
   videoPreDownloadMaxSizeMB: number;
+  imageRecoveryMode: ImageRecoveryMode;
   enableShadow: boolean;
   enableTip: boolean;
   isAntiRecallSelfMsg: boolean;
@@ -26,6 +28,7 @@ const DEFAULT_CONFIG: AntiRecallConfig = {
   dbStorageType: 'json',
   videoRecoveryMode: 'url',
   videoPreDownloadMaxSizeMB: 50,
+  imageRecoveryMode: 'rkey',
   enableShadow: true,
   enableTip: true,
   isAntiRecallSelfMsg: false,
@@ -127,7 +130,7 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 								视频反撤回方式
 							</setting-text>
 							<span class="secondary-text">
-								预取播放链接：收到视频时只写入播放链接，几乎不耗流量，撤回后按链接下载。实验性，可能会因各种因素失败。<br>预下载视频：收到即完整下载，稳妥但耗流量。
+								预取播放链接：收到视频时只写入播放链接，几乎不耗流量，撤回后按链接下载。实验性，可能会因各种因素失败。<br>预下载视频：收到即完整下载，更稳妥但占用更多空间且更耗流量。
 							</span>
 						</div>
 						<setting-select id="videoRecoveryModeSelect">
@@ -156,16 +159,32 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 					<setting-item data-direction="row">
 						<div>
 							<setting-text>
-								rkey 服务器地址
+								图片反撤回方式
 							</setting-text>
 							<span class="secondary-text">
-								rkey 服务器用于获取被撤回的图片。支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。
-								<br>
-								（实际上这是一个备选项，仅在 QQNT 原生下载不可用时才会作为回退）
+								rkey 下载：撤回图片后通过 rkey 下载，节省流量但依赖网络与 rkey 可用性。<br>预下载图片：收到即完整下载，撤回后直接使用本地文件，更稳妥但占用更多空间且更耗流量。
 							</span>
 						</div>
-						<input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}" />
+						<setting-select id="imageRecoveryModeSelect">
+							<setting-option data-value="rkey"${(currentConfig.imageRecoveryMode ?? 'rkey') === 'rkey' ? ' is-selected' : ''}>rkey 下载</setting-option>
+							<setting-option data-value="preload"${currentConfig.imageRecoveryMode === 'preload' ? ' is-selected' : ''}>预下载图片</setting-option>
+						</setting-select>
 					</setting-item>
+					<div id="rkeyServerSub" class="${currentConfig.imageRecoveryMode === 'preload' ? 'hidden' : ''}">
+						<setting-item data-direction="row">
+							<div>
+								<setting-text>
+									rkey 服务器地址
+								</setting-text>
+								<span class="secondary-text">
+									rkey 服务器用于获取被撤回的图片。支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。
+									<br>
+									（实际上这是一个备选项，仅在 QQNT 原生下载不可用时才会作为回退）
+								</span>
+							</div>
+							<input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}" />
+						</setting-item>
+					</div>
 				</setting-list>
 			</setting-panel>
 		</setting-section>
@@ -396,6 +415,7 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 			.config_view .pick-color::-webkit-color-swatch { border: none; border-radius: 2px; }
 			.config_view #dbStorageTypeSelect::after,
 			.config_view #videoRecoveryModeSelect::after,
+			.config_view #imageRecoveryModeSelect::after,
 			.config_view #proxyModeSelect::after,
 			.config_view #logLevelSelect::after {
 			  content: ''; position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
@@ -509,6 +529,22 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
       const value = (e as CustomEvent<{ name: string; value: string }>).detail?.value;
       currentConfig.videoRecoveryMode = value === 'preload' ? 'preload' : 'url';
       videoSizeSub.classList.toggle('hidden', currentConfig.videoRecoveryMode !== 'preload');
+      await window.anti_recall.saveConfig(currentConfig);
+    });
+  }
+
+  const imageModeSelect = menu.querySelector<HTMLElement>('#imageRecoveryModeSelect');
+  const rkeyServerSub = menu.querySelector<HTMLElement>('#rkeyServerSub');
+  if (imageModeSelect && rkeyServerSub) {
+    const current = currentConfig.imageRecoveryMode === 'preload' ? 'preload' : 'rkey';
+    menu.querySelectorAll<HTMLElement>('#imageRecoveryModeSelect setting-option').forEach(o => {
+      o.toggleAttribute('is-selected', o.getAttribute('data-value') === current);
+    });
+    rkeyServerSub.classList.toggle('hidden', current !== 'rkey');
+    imageModeSelect.addEventListener('selected', async e => {
+      const value = (e as CustomEvent<{ name: string; value: string }>).detail?.value;
+      currentConfig.imageRecoveryMode = value === 'preload' ? 'preload' : 'rkey';
+      rkeyServerSub.classList.toggle('hidden', currentConfig.imageRecoveryMode !== 'rkey');
       await window.anti_recall.saveConfig(currentConfig);
     });
   }

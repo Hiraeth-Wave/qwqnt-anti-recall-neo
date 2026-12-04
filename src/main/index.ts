@@ -6,7 +6,13 @@ import {
   notifyRichMediaDownloadComplete,
   setNativeMediaLogger,
 } from './nativeMedia';
-import { ImageRecoveryManager, type ImageRecoveryResult, isValidImageFile, type ProxyMode } from './imageRecovery';
+import {
+  ImageRecoveryManager,
+  type ImageRecoveryMode,
+  type ImageRecoveryResult,
+  isValidImageFile,
+  type ProxyMode,
+} from './imageRecovery';
 import {
   VideoRecoveryManager,
   type VideoRecoveryMode,
@@ -25,6 +31,7 @@ interface AntiRecallConfig {
   dbStorageType: DbStorageType;
   videoRecoveryMode: VideoRecoveryMode;
   videoPreDownloadMaxSizeMB: number;
+  imageRecoveryMode: ImageRecoveryMode;
   rkeyServerUrl: string;
   proxyMode: ProxyMode;
   proxyUrl: string;
@@ -84,6 +91,7 @@ const DEFAULT_CONFIG: AntiRecallConfig = {
   dbStorageType: 'ldb',
   videoRecoveryMode: 'url',
   videoPreDownloadMaxSizeMB: 50,
+  imageRecoveryMode: 'rkey',
   rkeyServerUrl: 'https://llob.linyuchen.net/rkey',
   proxyMode: 'system',
   proxyUrl: '',
@@ -139,6 +147,7 @@ function readConfig(): AntiRecallConfig {
 
 function syncImageRecoveryConfig(): void {
   imageRecovery.configure({
+    mode: config.imageRecoveryMode ?? 'rkey',
     saveImagesToDataDir: false,
     rkeyServerUrl: config.rkeyServerUrl ?? '',
     proxyMode: config.proxyMode ?? 'system',
@@ -697,6 +706,7 @@ function patchWindow(win: Electron.BrowserWindow): void {
                   videoRecovery.capturePlayUrls(msg);
                 }
               }
+              if (hasPicElements(msg)) imageRecovery.enqueuePreDownload(msg);
             }
           }
 
@@ -882,6 +892,7 @@ function patchWindow(win: Electron.BrowserWindow): void {
                   videoRecovery.capturePlayUrls(msg);
                 }
               }
+              if (hasPicElements(msg)) imageRecovery.enqueuePreDownload(msg);
             }
           }
         }
@@ -912,6 +923,9 @@ function registerIpcHandlers(): void {
     config = { ...DEFAULT_CONFIG, ...newConfig };
     if (newConfig.videoRecoveryMode !== 'url' && newConfig.videoRecoveryMode !== 'preload') {
       config.videoRecoveryMode = legacyPreDownload === true ? 'preload' : 'url';
+    }
+    if (config.imageRecoveryMode !== 'rkey' && config.imageRecoveryMode !== 'preload') {
+      config.imageRecoveryMode = 'rkey';
     }
     delete (config as any).preDownloadVideos;
 
@@ -996,6 +1010,9 @@ async function init(): Promise<void> {
   }
   delete (config as any).preDownloadVideos;
   if (config.videoPreDownloadMaxSizeMB == null) config.videoPreDownloadMaxSizeMB = 50;
+  if (config.imageRecoveryMode !== 'rkey' && config.imageRecoveryMode !== 'preload') {
+    config.imageRecoveryMode = 'rkey';
+  }
   if (config.rkeyServerUrl == null || !config.rkeyServerUrl.trim()) config.rkeyServerUrl = DEFAULT_CONFIG.rkeyServerUrl;
   if (config.proxyMode !== 'off' && config.proxyMode !== 'system' && config.proxyMode !== 'custom') {
     config.proxyMode = 'system';
