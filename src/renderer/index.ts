@@ -399,9 +399,6 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 			.config_view { margin: 20px; }
 			.config_view .secondary-text { display: block; color: var(--text_secondary); font-size: min(var(--font_size_2), 16px); line-height: min(var(--line_height_2), 22px); margin-top: 4px; }
 			.config_view .hidden { display: none !important; }
-			.config_view #periodicCleanupSub.hidden { display: none !important; }
-			.config_view #videoSizeSub.hidden { display: none !important; }
-			.config_view #proxyCustomSub.hidden { display: none !important; }
 			.config_view .path-input { height: 24px; border-radius: 4px; padding: 0px 6px; background-color: var(--overlay_active); transition: background-color 100ms ease-out; }
 			.config_view .path-input:hover { background-color: var(--overlay_hover); }
 			.config_view .rkey-input { width: 300px; }
