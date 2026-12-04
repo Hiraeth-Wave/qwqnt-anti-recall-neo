@@ -41,7 +41,7 @@ interface CachedMsgRecord {
 }
 
 interface PatchedWindowMeta {
-  win: BrowserWindow;
+  win: Electron.BrowserWindow;
   originalSend: (channel: string, ...args: any[]) => any;
   lastNtApiChannel?: string;
   lastNtApiEventName?: string;
@@ -556,7 +556,7 @@ function setupIpcDownloadAssist(): void {
   log('Installed IPC recalled-media download assist via qwqnt-ipc-interceptor');
 }
 
-function patchWindow(win: BrowserWindow): void {
+function patchWindow(win: Electron.BrowserWindow): void {
   if (!win?.webContents || win.isDestroyed()) return;
   const wc: any = win.webContents;
   if (wc.__antiRecallPatched) return;

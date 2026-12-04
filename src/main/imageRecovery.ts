@@ -312,7 +312,6 @@ class RKeyManager {
 
 export class ImageRecoveryManager {
   private rkeyManager: RKeyManager;
-  private dataDir: string;
   private imagesDir: string;
   private saveImagesToDataDir = false;
   private inFlight = new Map<string, Promise<ImageRecoveryResult>>();
@@ -322,7 +321,6 @@ export class ImageRecoveryManager {
   private log: (...args: unknown[]) => void;
 
   constructor(dataDir: string, log?: (...args: unknown[]) => void) {
-    this.dataDir = dataDir;
     this.imagesDir = path.join(dataDir, 'images');
     this.log = log ?? ((...args: unknown[]) => console.log('\x1B[32m%s\x1B[0m', 'Anti-Recall:', ...args));
     this.rkeyManager = new RKeyManager(this.log);

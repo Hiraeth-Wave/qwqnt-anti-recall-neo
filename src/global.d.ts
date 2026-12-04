@@ -13,32 +13,32 @@ interface IQwQNTPlugin {
   };
 }
 
-declare namespace RendererEvents {
-  const onLogin: (callback: (uid?: string) => void) => void;
-  const onSettingsWindowCreated: (callback: () => void) => void;
-  const onSettingsWindowCreatedOnce: (callback: () => void) => void;
-  const onMessageWindowCreated: (callback: () => void) => void;
-  const onMessageWindowCreatedOnce: (callback: () => void) => void;
-}
-
-declare namespace PluginSettings {
-  interface ICommon {
-    readConfig: <T>(id: string, defaultConfig?: T) => T;
-    writeConfig: <T>(id: string, newConfig: T) => boolean;
-    openPath: (path: string) => void;
-    openExternal: (url: string) => void;
-  }
-
-  interface IRenderer extends ICommon {
-    registerPluginSettings: (packageJson: IQwQNTPlugin) => Promise<HTMLDivElement>;
-  }
-
-  const main: ICommon;
-  const preload: ICommon;
-  const renderer: IRenderer;
-}
-
 declare global {
+  namespace RendererEvents {
+    const onLogin: (callback: (uid?: string) => void) => void;
+    const onSettingsWindowCreated: (callback: () => void) => void;
+    const onSettingsWindowCreatedOnce: (callback: () => void) => void;
+    const onMessageWindowCreated: (callback: () => void) => void;
+    const onMessageWindowCreatedOnce: (callback: () => void) => void;
+  }
+
+  namespace PluginSettings {
+    interface ICommon {
+      readConfig: <T>(id: string, defaultConfig?: T) => T;
+      writeConfig: <T>(id: string, newConfig: T) => boolean;
+      openPath: (path: string) => void;
+      openExternal: (url: string) => void;
+    }
+
+    interface IRenderer extends ICommon {
+      registerPluginSettings: (packageJson: IQwQNTPlugin) => Promise<HTMLDivElement>;
+    }
+
+    const main: ICommon;
+    const preload: ICommon;
+    const renderer: IRenderer;
+  }
+
   interface Window {
     anti_recall: {
       clearDb: () => Promise<void>;
