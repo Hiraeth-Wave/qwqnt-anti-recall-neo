@@ -79,197 +79,256 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
   currentConfig = await getNowConfig();
 
   const html = `
-    <plugin-menu>
-      <setting-item class="config_view">
-        <setting-section data-title="主配置">
-          <setting-panel>
-            <setting-list data-direction="column">
-              <setting-item data-direction="row">
-                <setting-text>消息管理</setting-text>
-                <setting-button id="clearDb" data-type="secondary">清空已储存的撤回消息</setting-button>
-              </setting-item>
-
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>rkey 服务器地址</setting-text>
-                  <span class="secondary-text">rkey 服务器用于获取被撤回的图片。支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。<br>（实际上这是一个备选项，仅在 QQNT 原生下载不可用时才会作为回退）</span>
-                </div>
-                <input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}"/>
-              </setting-item>
-            </setting-list>
-          </setting-panel>
-        </setting-section>
-
-        <setting-section data-title="代理配置">
-          <setting-panel>
-            <setting-list data-direction="column">
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>代理模式</setting-text>
-                  <span class="secondary-text">rkey 获取与图片下载所使用的网络代理。</span>
-                </div>
-                <setting-select id="proxyModeSelect">
-                  <setting-option data-value="off">关</setting-option>
-                  <setting-option data-value="system">系统代理</setting-option>
-                  <setting-option data-value="custom">自定义</setting-option>
-                </setting-select>
-              </setting-item>
-
-              <div id="proxyCustomSub">
-                <setting-item data-direction="row">
-                  <div>
-                    <setting-text>自定义地址</setting-text>
-                    <span class="secondary-text">支持 HTTP 与 SOCKS5 代理地址。更改后立即生效。</span>
-                  </div>
-                  <input id="proxyUrl" class="text_color path-input proxy-input" type="text" placeholder="http://127.0.0.1:7890" value="${currentConfig.proxyUrl ?? ''}"/>
-                </setting-item>
-              </div>
-            </setting-list>
-          </setting-panel>
-        </setting-section>
-
-        <setting-section data-title="媒体配置">
-          <setting-panel>
-            <setting-list data-direction="column">
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>收到视频消息时自动预下载</setting-text>
-                  <span class="secondary-text">开启后会在收到新视频自动预下载到本地，保证即使撤回也可播放。可能会造成额外流量消耗。</span>
-                </div>
-                <setting-switch id="switchPreDownloadVideos"></setting-switch>
-              </setting-item>
-
-              <div id="videoSizeSub">
-                <setting-item data-direction="row">
-                  <div>
-                    <setting-text>视频预下载大小上限</setting-text>
-                    <span class="secondary-text">超过该大小的视频不自动预下载；填 0 表示不限制大小。更改后立即生效。</span>
-                  </div>
-                  <div class="input-with-suffix">
-                    <input id="videoMaxSize" min="0" max="4096" class="text_color path-input number-input" type="number" value="${currentConfig.videoPreDownloadMaxSizeMB ?? 50}"/>
-                    <span>MB</span>
-                  </div>
-                </setting-item>
-              </div>
-            </setting-list>
-          </setting-panel>
-        </setting-section>
-
-        <setting-section data-title="数据配置">
-          <setting-panel>
-            <setting-list data-direction="column">
-              <setting-item id="dbStorageTypeRow" data-direction="row">
-                <div>
-                  <setting-text>存储格式</setting-text>
-                  <span class="secondary-text">Json 方便阅读，LevelDB 性能更优。更改后需重启 QQ 生效。</span>
-                </div>
-                <setting-select id="dbStorageTypeSelect">
-                  <setting-option data-value="json">Json</setting-option>
-                  <setting-option data-value="ldb">LevelDB</setting-option>
-                </setting-select>
-              </setting-item>
-
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>是否反撤回自己的消息</setting-text>
-                  <span class="secondary-text">如果开启，则自己发送的消息也会被反撤回。开启后，从下一条消息开始起生效。</span>
-                </div>
-                <setting-switch id="switchAntiRecallSelf"></setting-switch>
-              </setting-item>
-
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>自动清理消息数据缓存</setting-text>
-                  <span class="secondary-text">插件会缓存消息数据用于撤回恢复并持久化。关闭后，内存中的消息将永久缓存直至 QQ 重启，可能导致内存占用持续增长；但开启可能导致旧消息无法被反撤回。</span>
-                </div>
-                <setting-switch id="switchPeriodicCleanup"></setting-switch>
-              </setting-item>
-
-              <div id="periodicCleanupSub">
-                <setting-item data-direction="row">
-                  <div>
-                    <setting-text>消息最多缓存条数</setting-text>
-                    <span class="secondary-text">如果过少可能导致消息接收太多太快时来不及反撤回，如果过多可能导致内存占用过高。更改后立即生效。</span>
-                  </div>
-                  <div class="input-with-suffix">
-                    <input id="maxMsgLimit" min="1" max="100000000" class="text_color path-input number-input" type="number" value="${currentConfig.maxMsgSaveLimit ?? 100000}"/>
-                    <span>条</span>
-                  </div>
-                </setting-item>
-
-                <setting-item data-direction="row">
-                  <div>
-                    <setting-text>清理缓存消息时一次性清理条数</setting-text>
-                    <span class="secondary-text">当达到上一条配置的上限时将清理掉最旧消息数据（清理后将无法反撤回），一次性清理过多可能较多消息反撤回失败，过少可能会导致内存持续高占用。更改后立即生效。</span>
-                  </div>
-                  <div class="input-with-suffix">
-                    <input id="deletePerTime" min="1" max="100000000" class="text_color path-input number-input" type="number" value="${currentConfig.deleteMsgCountPerTime ?? 5000}"/>
-                    <span>条</span>
-                  </div>
-                </setting-item>
-              </div>
-            </setting-list>
-          </setting-panel>
-        </setting-section>
-
-        <setting-section data-title="样式配置">
-          <setting-panel>
-            <setting-list data-direction="column">
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>撤回主题色</setting-text>
-                  <span class="secondary-text">将会同时影响阴影和“已撤回”提示的颜色。修改将立即生效。</span>
-                </div>
-                <input id="mainColor" type="color" class="pick-color" value="${currentConfig.mainColor}"/>
-              </setting-item>
-
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>撤回消息显示阴影</setting-text>
-                  <span class="secondary-text">修改将立即生效。</span>
-                </div>
-                <setting-switch id="switchShadow"></setting-switch>
-              </setting-item>
-
-              <setting-item data-direction="row">
-                <div>
-                  <setting-text>撤回消息显示“已撤回”提示</setting-text>
-                  <span class="secondary-text">修改将在重新滚动消息后生效。</span>
-                </div>
-                <setting-switch id="switchTip"></setting-switch>
-              </setting-item>
-            </setting-list>
-          </setting-panel>
-        </setting-section>
-
-        <style>
-          .config_view { margin: 20px; }
-          .config_view .secondary-text { display: block; color: var(--text_secondary); font-size: min(var(--font_size_2), 16px); line-height: min(var(--line_height_2), 22px); margin-top: 4px; }
-          .config_view .hidden { display: none !important; }
-          .config_view #periodicCleanupSub.hidden { display: none !important; }
-          .config_view #videoSizeSub.hidden { display: none !important; }
-          .config_view #proxyCustomSub.hidden { display: none !important; }
-          .config_view .path-input { height: 24px; border-radius: 4px; padding: 0px 6px; background-color: var(--overlay_active); transition: background-color 100ms ease-out; }
-          .config_view .path-input:hover { background-color: var(--overlay_hover); }
-          .config_view .rkey-input { width: 300px; }
-          .config_view .proxy-input { width: 300px; }
-          .config_view .number-input { width: 88px; }
-          .config_view .input-with-suffix { display: flex; align-items: center; gap: 6px; color: var(--text_secondary); }
-          .config_view .pick-color { width: 62px; height: 24px; padding: 0px; border-radius: 4px; border: 1px solid var(--border_dark); background: transparent; cursor: pointer; }
-          .config_view .pick-color::-webkit-color-swatch-wrapper { padding: 2px; }
-          .config_view .pick-color::-webkit-color-swatch { border: none; border-radius: 2px; }
-          .config_view #dbStorageTypeSelect::after,
-          .config_view #proxyModeSelect::after {
-            content: ''; position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
-            width: 16px; height: 16px; pointer-events: none; background-color: var(--icon_primary);
-            -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M12 6L8 10L4 6' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 16px no-repeat;
-            mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M12 6L8 10L4 6' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 16px no-repeat;
-          }
-          @media (prefers-color-scheme: light) { .config_view .text_color { color: black; } }
-          @media (prefers-color-scheme: dark) { .config_view .text_color { color: white; } }
-        </style>
-      </setting-item>
-    </plugin-menu>
+  <plugin-menu>
+	<setting-item class="config_view">
+		<setting-section data-title="媒体配置">
+			<setting-panel>
+				<setting-list data-direction="column">
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								收到视频消息时自动预下载
+							</setting-text>
+							<span class="secondary-text">
+								开启后会在收到新视频自动预下载到本地，保证即使撤回也可播放。可能会造成额外流量消耗。
+							</span>
+						</div>
+						<setting-switch id="switchPreDownloadVideos">
+						</setting-switch>
+					</setting-item>
+					<div id="videoSizeSub">
+						<setting-item data-direction="row">
+							<div>
+								<setting-text>
+									视频预下载大小上限
+								</setting-text>
+								<span class="secondary-text">
+									超过该大小的视频不自动预下载；填 0 表示不限制大小。更改后立即生效。
+								</span>
+							</div>
+							<div class="input-with-suffix">
+								<input id="videoMaxSize" min="0" max="4096" class="text_color path-input number-input" type="number" value="${currentConfig.videoPreDownloadMaxSizeMB ?? 50}" />
+								<span>
+									MB
+								</span>
+							</div>
+						</setting-item>
+					</div>
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								rkey 服务器地址
+							</setting-text>
+							<span class="secondary-text">
+								rkey 服务器用于获取被撤回的图片。支持标准 JSON 与 NapCat nc_get_rkey 格式。更改后可能需切换聊天窗口才可完全生效。
+								<br>
+								（实际上这是一个备选项，仅在 QQNT 原生下载不可用时才会作为回退）
+							</span>
+						</div>
+						<input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}" />
+					</setting-item>
+				</setting-list>
+			</setting-panel>
+		</setting-section>
+		<setting-section data-title="数据配置">
+			<setting-panel>
+				<setting-list data-direction="column">
+					<setting-item data-direction="row">
+						<setting-text>
+							消息管理
+						</setting-text>
+						<setting-button id="clearDb" data-type="secondary">
+							清空已储存的撤回消息
+						</setting-button>
+					</setting-item>
+					<setting-item id="dbStorageTypeRow" data-direction="row">
+						<div>
+							<setting-text>
+								存储格式
+							</setting-text>
+							<span class="secondary-text">
+								Json 方便阅读，LevelDB 性能更优。更改后需重启 QQ 生效。
+							</span>
+						</div>
+						<setting-select id="dbStorageTypeSelect">
+							<setting-option data-value="json">
+								Json
+							</setting-option>
+							<setting-option data-value="ldb">
+								LevelDB
+							</setting-option>
+						</setting-select>
+					</setting-item>
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								是否反撤回自己的消息
+							</setting-text>
+							<span class="secondary-text">
+								如果开启，则自己发送的消息也会被反撤回。开启后，从下一条消息开始起生效。
+							</span>
+						</div>
+						<setting-switch id="switchAntiRecallSelf">
+						</setting-switch>
+					</setting-item>
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								自动清理消息数据缓存
+							</setting-text>
+							<span class="secondary-text">
+								插件会缓存消息数据用于撤回恢复并持久化。关闭后，内存中的消息将永久缓存直至 QQ 重启，可能导致内存占用持续增长；但开启可能导致旧消息无法被反撤回。
+							</span>
+						</div>
+						<setting-switch id="switchPeriodicCleanup">
+						</setting-switch>
+					</setting-item>
+					<div id="periodicCleanupSub">
+						<setting-item data-direction="row">
+							<div>
+								<setting-text>
+									消息最多缓存条数
+								</setting-text>
+								<span class="secondary-text">
+									如果过少可能导致消息接收太多太快时来不及反撤回，如果过多可能导致内存占用过高。更改后立即生效。
+								</span>
+							</div>
+							<div class="input-with-suffix">
+								<input id="maxMsgLimit" min="1" max="100000000" class="text_color path-input number-input" type="number" value="${currentConfig.maxMsgSaveLimit ?? 100000}" />
+								<span>
+									条
+								</span>
+							</div>
+						</setting-item>
+						<setting-item data-direction="row">
+							<div>
+								<setting-text>
+									清理缓存消息时一次性清理条数
+								</setting-text>
+								<span class="secondary-text">
+									当达到上一条配置的上限时将清理掉最旧消息数据（清理后将无法反撤回），一次性清理过多可能较多消息反撤回失败，过少可能会导致内存持续高占用。更改后立即生效。
+								</span>
+							</div>
+							<div class="input-with-suffix">
+								<input id="deletePerTime" min="1" max="100000000" class="text_color path-input number-input" type="number" value="${currentConfig.deleteMsgCountPerTime ?? 5000}" />
+								<span>
+									条
+								</span>
+							</div>
+						</setting-item>
+					</div>
+				</setting-list>
+			</setting-panel>
+		</setting-section>
+		<setting-section data-title="代理配置">
+			<setting-panel>
+				<setting-list data-direction="column">
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								代理模式
+							</setting-text>
+							<span class="secondary-text">
+								rkey 获取与图片下载所使用的网络代理。
+							</span>
+						</div>
+						<setting-select id="proxyModeSelect">
+							<setting-option data-value="off">
+								关
+							</setting-option>
+							<setting-option data-value="system">
+								系统代理
+							</setting-option>
+							<setting-option data-value="custom">
+								自定义
+							</setting-option>
+						</setting-select>
+					</setting-item>
+					<div id="proxyCustomSub">
+						<setting-item data-direction="row">
+							<div>
+								<setting-text>
+									自定义地址
+								</setting-text>
+								<span class="secondary-text">
+									支持 HTTP 与 SOCKS5 代理地址。更改后立即生效。
+								</span>
+							</div>
+							<input id="proxyUrl" class="text_color path-input proxy-input" type="text" placeholder="http://127.0.0.1:7890" value="${currentConfig.proxyUrl ?? ''}" />
+						</setting-item>
+					</div>
+				</setting-list>
+			</setting-panel>
+		</setting-section>
+		<setting-section data-title="样式配置">
+			<setting-panel>
+				<setting-list data-direction="column">
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								撤回主题色
+							</setting-text>
+							<span class="secondary-text">
+								将会同时影响阴影和“已撤回”提示的颜色。修改将立即生效。
+							</span>
+						</div>
+						<input id="mainColor" type="color" class="pick-color" value="${currentConfig.mainColor}" />
+					</setting-item>
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								撤回消息显示阴影
+							</setting-text>
+							<span class="secondary-text">
+								修改将立即生效。
+							</span>
+						</div>
+						<setting-switch id="switchShadow">
+						</setting-switch>
+					</setting-item>
+					<setting-item data-direction="row">
+						<div>
+							<setting-text>
+								撤回消息显示“已撤回”提示
+							</setting-text>
+							<span class="secondary-text">
+								修改将在重新滚动消息后生效。
+							</span>
+						</div>
+						<setting-switch id="switchTip">
+						</setting-switch>
+					</setting-item>
+				</setting-list>
+			</setting-panel>
+		</setting-section>
+		<style>
+			.config_view { margin: 20px; }
+			.config_view .secondary-text { display: block; color: var(--text_secondary); font-size: min(var(--font_size_2), 16px); line-height: min(var(--line_height_2), 22px); margin-top: 4px; }
+			.config_view .hidden { display: none !important; }
+			.config_view #periodicCleanupSub.hidden { display: none !important; }
+			.config_view #videoSizeSub.hidden { display: none !important; }
+			.config_view #proxyCustomSub.hidden { display: none !important; }
+			.config_view .path-input { height: 24px; border-radius: 4px; padding: 0px 6px; background-color: var(--overlay_active); transition: background-color 100ms ease-out; }
+			.config_view .path-input:hover { background-color: var(--overlay_hover); }
+			.config_view .rkey-input { width: 300px; }
+			.config_view .proxy-input { width: 300px; }
+			.config_view .number-input { width: 88px; }
+			.config_view .input-with-suffix { display: flex; align-items: center; gap: 6px; color: var(--text_secondary); }
+			.config_view .pick-color { width: 62px; height: 24px; padding: 0px; border-radius: 4px; border: 1px solid var(--border_dark); background: transparent; cursor: pointer; }
+			.config_view .pick-color::-webkit-color-swatch-wrapper { padding: 2px; }
+			.config_view .pick-color::-webkit-color-swatch { border: none; border-radius: 2px; }
+			.config_view #dbStorageTypeSelect::after,
+			.config_view #proxyModeSelect::after {
+			  content: ''; position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
+			  width: 16px; height: 16px; pointer-events: none; background-color: var(--icon_primary);
+			  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M12 6L8 10L4 6' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 16px no-repeat;
+			  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M12 6L8 10L4 6' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 16px no-repeat;
+			}
+			@media (prefers-color-scheme: light) { .config_view .text_color { color: black; } }
+			@media (prefers-color-scheme: dark) { .config_view .text_color { color: white; } }
+		</style>
+	</setting-item>
+</plugin-menu>
   `;
 
   const menu = new DOMParser().parseFromString(html, 'text/html').querySelector('plugin-menu');
