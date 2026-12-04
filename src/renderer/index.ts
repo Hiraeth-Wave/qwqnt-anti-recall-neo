@@ -187,12 +187,8 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 							</span>
 						</div>
 						<setting-select id="dbStorageTypeSelect">
-							<setting-option data-value="json">
-								Json
-							</setting-option>
-							<setting-option data-value="ldb">
-								LevelDB
-							</setting-option>
+							<setting-option data-value="json">Json</setting-option>
+							<setting-option data-value="ldb">LevelDB</setting-option>
 						</setting-select>
 					</setting-item>
 					<setting-item data-direction="row">
@@ -269,15 +265,9 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 							</span>
 						</div>
 						<setting-select id="proxyModeSelect">
-							<setting-option data-value="off">
-								关
-							</setting-option>
-							<setting-option data-value="system">
-								系统代理
-							</setting-option>
-							<setting-option data-value="custom">
-								自定义
-							</setting-option>
+							<setting-option data-value="off">关</setting-option>
+							<setting-option data-value="system">系统代理</setting-option>
+							<setting-option data-value="custom">自定义</setting-option>
 						</setting-select>
 					</setting-item>
 					<div id="proxyCustomSub">
@@ -350,18 +340,10 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 							</span>
 						</div>
 						<setting-select id="logLevelSelect">
-							<setting-option data-value="debug">
-								Debug
-							</setting-option>
-							<setting-option data-value="info">
-								Info
-							</setting-option>
-							<setting-option data-value="warn">
-								Warning
-							</setting-option>
-							<setting-option data-value="error">
-								Error
-							</setting-option>
+							<setting-option data-value="debug">Debug</setting-option>
+							<setting-option data-value="info">Info</setting-option>
+							<setting-option data-value="warn">Warning</setting-option>
+							<setting-option data-value="error">Error</setting-option>
 						</setting-select>
 					</setting-item>
 					<setting-item data-direction="row">
