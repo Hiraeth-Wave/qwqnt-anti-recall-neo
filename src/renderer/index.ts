@@ -1,10 +1,11 @@
 type DbStorageType = 'json' | 'ldb';
 type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+type VideoRecoveryMode = 'url' | 'preload';
 
 interface AntiRecallConfig {
   mainColor: string;
   dbStorageType: DbStorageType;
-  preDownloadVideos: boolean;
+  videoRecoveryMode: VideoRecoveryMode;
   videoPreDownloadMaxSizeMB: number;
   enableShadow: boolean;
   enableTip: boolean;
@@ -23,7 +24,7 @@ interface AntiRecallConfig {
 const DEFAULT_CONFIG: AntiRecallConfig = {
   mainColor: '#ff6d6d',
   dbStorageType: 'json',
-  preDownloadVideos: true,
+  videoRecoveryMode: 'url',
   videoPreDownloadMaxSizeMB: 50,
   enableShadow: true,
   enableTip: true,
@@ -123,23 +124,25 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 					<setting-item data-direction="row">
 						<div>
 							<setting-text>
-								收到视频消息时自动预下载
+								视频反撤回方式
 							</setting-text>
 							<span class="secondary-text">
-								开启后会在收到新视频自动预下载到本地，保证即使撤回也可播放。可能会造成额外流量消耗。
+								预取播放链接：收到视频时只写入播放链接，几乎不耗流量，撤回后按链接下载。实验性，可能会因各种因素失败。<br>预下载视频：收到即完整下载，稳妥但耗流量。
 							</span>
 						</div>
-						<setting-switch id="switchPreDownloadVideos">
-						</setting-switch>
+						<setting-select id="videoRecoveryModeSelect">
+							<setting-option data-value="url"${(currentConfig.videoRecoveryMode ?? 'url') === 'url' ? ' is-selected' : ''}>预取播放链接</setting-option>
+							<setting-option data-value="preload"${currentConfig.videoRecoveryMode === 'preload' ? ' is-selected' : ''}>预下载视频</setting-option>
+						</setting-select>
 					</setting-item>
-					<div id="videoSizeSub">
+					<div id="videoSizeSub" class="${currentConfig.videoRecoveryMode === 'preload' ? '' : 'hidden'}">
 						<setting-item data-direction="row">
 							<div>
 								<setting-text>
 									视频预下载大小上限
 								</setting-text>
 								<span class="secondary-text">
-									超过该大小的视频不自动预下载；填 0 表示不限制大小。更改后立即生效。
+									超过该大小的视频不自动预下载，填 0 则不限制大小。更改后立即生效。
 								</span>
 							</div>
 							<div class="input-with-suffix">
@@ -386,11 +389,13 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
 			.config_view .rkey-input { width: 300px; }
 			.config_view .proxy-input { width: 300px; }
 			.config_view .number-input { width: 88px; }
+			.config_view setting-select { width: 120px; }
 			.config_view .input-with-suffix { display: flex; align-items: center; gap: 6px; color: var(--text_secondary); }
 			.config_view .pick-color { width: 62px; height: 24px; padding: 0px; border-radius: 4px; border: 1px solid var(--border_dark); background: transparent; cursor: pointer; }
 			.config_view .pick-color::-webkit-color-swatch-wrapper { padding: 2px; }
 			.config_view .pick-color::-webkit-color-swatch { border: none; border-radius: 2px; }
 			.config_view #dbStorageTypeSelect::after,
+			.config_view #videoRecoveryModeSelect::after,
 			.config_view #proxyModeSelect::after,
 			.config_view #logLevelSelect::after {
 			  content: ''; position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
@@ -492,17 +497,18 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
     await window.anti_recall.saveConfig(currentConfig);
   });
 
-  const switchPreDownloadVideos = menu.querySelector<HTMLElement>('#switchPreDownloadVideos');
+  const videoModeSelect = menu.querySelector<HTMLElement>('#videoRecoveryModeSelect');
   const videoSizeSub = menu.querySelector<HTMLElement>('#videoSizeSub');
-  if (switchPreDownloadVideos && videoSizeSub) {
-    const enabled = currentConfig.preDownloadVideos !== false;
-    setSwitchActive(switchPreDownloadVideos, enabled);
-    videoSizeSub.classList.toggle('hidden', !enabled);
-    switchPreDownloadVideos.addEventListener('click', async () => {
-      const next = !switchPreDownloadVideos.hasAttribute('is-active');
-      setSwitchActive(switchPreDownloadVideos, next);
-      currentConfig.preDownloadVideos = next;
-      videoSizeSub.classList.toggle('hidden', !next);
+  if (videoModeSelect && videoSizeSub) {
+    const current = currentConfig.videoRecoveryMode === 'preload' ? 'preload' : 'url';
+    menu.querySelectorAll<HTMLElement>('#videoRecoveryModeSelect setting-option').forEach(o => {
+      o.toggleAttribute('is-selected', o.getAttribute('data-value') === current);
+    });
+    videoSizeSub.classList.toggle('hidden', current !== 'preload');
+    videoModeSelect.addEventListener('selected', async e => {
+      const value = (e as CustomEvent<{ name: string; value: string }>).detail?.value;
+      currentConfig.videoRecoveryMode = value === 'preload' ? 'preload' : 'url';
+      videoSizeSub.classList.toggle('hidden', currentConfig.videoRecoveryMode !== 'preload');
       await window.anti_recall.saveConfig(currentConfig);
     });
   }

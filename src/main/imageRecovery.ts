@@ -22,7 +22,7 @@ export type ProxyMode = 'off' | 'system' | 'custom';
 
 let netSession: Electron.Session | null = null;
 
-function getNetSession(): Electron.Session {
+export function getNetSession(): Electron.Session {
   netSession ??= session.fromPartition(NET_SESSION_PARTITION);
   return netSession;
 }

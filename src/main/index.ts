@@ -9,6 +9,7 @@ import {
 import { ImageRecoveryManager, type ImageRecoveryResult, isValidImageFile, type ProxyMode } from './imageRecovery';
 import {
   VideoRecoveryManager,
+  type VideoRecoveryMode,
   hasVideoElements,
   hydrateVideoElementsForRuntime,
   mergeVideoFields,
@@ -22,7 +23,7 @@ type EffectiveStorage = 'json' | 'level';
 interface AntiRecallConfig {
   mainColor: string;
   dbStorageType: DbStorageType;
-  preDownloadVideos: boolean;
+  videoRecoveryMode: VideoRecoveryMode;
   videoPreDownloadMaxSizeMB: number;
   rkeyServerUrl: string;
   proxyMode: ProxyMode;
@@ -81,7 +82,7 @@ const recentRecallLogMap = new Map<string, number>();
 const DEFAULT_CONFIG: AntiRecallConfig = {
   mainColor: '#ff6d6d',
   dbStorageType: 'ldb',
-  preDownloadVideos: true,
+  videoRecoveryMode: 'url',
   videoPreDownloadMaxSizeMB: 50,
   rkeyServerUrl: 'https://llob.linyuchen.net/rkey',
   proxyMode: 'system',
@@ -144,7 +145,7 @@ function syncImageRecoveryConfig(): void {
     proxyUrl: config.proxyUrl ?? '',
   });
   videoRecovery.configure({
-    preDownloadVideos: config.preDownloadVideos !== false,
+    mode: config.videoRecoveryMode === 'preload' ? 'preload' : 'url',
     videoPreDownloadMaxSizeMB: config.videoPreDownloadMaxSizeMB ?? 50,
     saveImagesToDataDir: true,
   });
@@ -478,6 +479,79 @@ function pushLateImageRefreshToWindow(
   }
 }
 
+function pushLateVideoRefreshToWindow(
+  meta: PatchedWindowMeta,
+  recoveredMsg: any,
+  elementId: string,
+  filePath: string,
+): void {
+  if (!meta?.win || meta.win.isDestroyed()) return;
+  const wcId = meta.win.webContents.id;
+  const channel = meta.lastNtApiChannel ?? `RM_IPCFROM_MAIN${wcId}`;
+  const eventName = meta.lastNtApiEventName ?? `ns-ntApi-${wcId}`;
+  const msgId = String(recoveredMsg?.msgId ?? '');
+  try {
+    let fileSize = '0';
+    try {
+      fileSize = String(fs.statSync(filePath).size);
+    } catch {
+      // ignore
+    }
+
+    meta.originalSend(
+      channel,
+      { type: 'request', eventName },
+      {
+        cmdName: 'nodeIKernelMsgListener/onRichMediaDownloadComplete',
+        cmdType: 'event',
+        payload: {
+          notifyInfo: {
+            fileModelId: '0',
+            msgElementId: elementId,
+            msgId,
+            fileId: '',
+            fileProgress: fileSize,
+            fileSpeed: 0,
+            fileErrCode: 0,
+            fileErrMsg: '',
+            fileDownType: RICH_MEDIA_DOWNLOAD_TYPE.ORIGINAL,
+            thumbSize: 0,
+            filePath,
+            saveAsPath: '',
+            totalSize: fileSize,
+            trasferStatus: 4,
+            step: 0,
+            commonFileInfo: null,
+            fileSrvErrCode: 0,
+            clientMsg: '',
+            businessId: 0,
+            userTotalSpacePerDay: '0',
+            userUsedSpacePerDay: '0',
+            msgRecord: null,
+            chatType: Number(recoveredMsg?.chatType ?? 2),
+          },
+        },
+      },
+    );
+
+    meta.originalSend(
+      channel,
+      { type: 'request', eventName },
+      {
+        cmdName: 'nodeIKernelMsgListener/onMsgInfoListUpdate',
+        cmdType: 'event',
+        payload: { msgList: [cloneMsgValue(recoveredMsg)] },
+      },
+    );
+
+    if (msgId) {
+      meta.originalSend('LiteLoader.anti_recall.mainWindow.recallTip', msgId);
+    }
+  } catch (e) {
+    logger.warn('向窗口推送延迟视频刷新失败：', e);
+  }
+}
+
 function broadcast(channel: string): void {
   for (const meta of patchedWindowMap.values()) {
     if (meta.win.isDestroyed()) continue;
@@ -616,6 +690,13 @@ function patchWindow(win: Electron.BrowserWindow): void {
             } else if (msg?.msgId) {
               // Cache normal history messages so subsequent recalls within the 2-min window are captured too
               upsertMsgFlowCache(msg);
+              if (hasVideoElements(msg)) {
+                if (config.videoRecoveryMode === 'preload') {
+                  videoRecovery.enqueuePreDownload(msg, wc.id);
+                } else {
+                  videoRecovery.capturePlayUrls(msg);
+                }
+              }
             }
           }
 
@@ -630,6 +711,16 @@ function patchWindow(win: Electron.BrowserWindow): void {
                 const recovered = { ...cloneMsgValue(found.record.msg), isOnlineMsg: true };
                 if (hasVideoElements(recovered)) {
                   hydrateVideoElementsForRuntime(recovered, imagesDir);
+                  videoRecovery.recoverRecalledVideos(recovered, wc.id, (rec, elementId, filePath) => {
+                    const updatedRec: CachedMsgRecord = {
+                      id: msgId,
+                      sender: found.record.sender ?? rec.peerUid,
+                      msg: cloneMsgValue(rec),
+                    };
+                    upsertRecalledCache(updatedRec);
+                    void saveToDb(updatedRec, true);
+                    pushLateVideoRefreshToWindow(meta, rec, elementId, filePath);
+                  });
                 }
                 const { completed, results } = await imageRecovery.recoverMessageImages(recovered, {
                   waitBudgetMs: 3000,
@@ -723,7 +814,16 @@ function patchWindow(win: Electron.BrowserWindow): void {
                   if (!record?.msg) return;
                   if (hasVideoElements(record.msg)) {
                     const videoCopy = cloneMsgValue(record.msg);
-                    videoRecovery.recoverRecalledVideos(videoCopy, wc.id);
+                    videoRecovery.recoverRecalledVideos(videoCopy, wc.id, (rec, elementId, filePath) => {
+                      const updatedRec: CachedMsgRecord = {
+                        id: msgId,
+                        sender: record.sender ?? rec.peerUid,
+                        msg: cloneMsgValue(rec),
+                      };
+                      upsertRecalledCache(updatedRec);
+                      void saveToDb(updatedRec, true);
+                      pushLateVideoRefreshToWindow(meta, rec, elementId, filePath);
+                    });
                     const updatedVideoRec: CachedMsgRecord = {
                       id: msgId,
                       sender: record.sender ?? videoCopy.peerUid,
@@ -775,8 +875,12 @@ function patchWindow(win: Electron.BrowserWindow): void {
 
             for (const msg of list) {
               upsertMsgFlowCache(msg);
-              if (config.preDownloadVideos !== false && hasVideoElements(msg)) {
-                videoRecovery.enqueuePreDownload(msg, wc.id);
+              if (hasVideoElements(msg)) {
+                if (config.videoRecoveryMode === 'preload') {
+                  videoRecovery.enqueuePreDownload(msg, wc.id);
+                } else {
+                  videoRecovery.capturePlayUrls(msg);
+                }
               }
             }
           }
@@ -804,7 +908,12 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('LiteLoader.anti_recall.saveConfig', async (_event, newConfig: AntiRecallConfig) => {
     const prevStorage = config.dbStorageType;
+    const legacyPreDownload = (newConfig as any).preDownloadVideos;
     config = { ...DEFAULT_CONFIG, ...newConfig };
+    if (newConfig.videoRecoveryMode !== 'url' && newConfig.videoRecoveryMode !== 'preload') {
+      config.videoRecoveryMode = legacyPreDownload === true ? 'preload' : 'url';
+    }
+    delete (config as any).preDownloadVideos;
 
     if (config.dbStorageType !== 'ldb' && prevStorage === 'ldb') closeLevelDb();
     syncImageRecoveryConfig();
@@ -881,7 +990,11 @@ async function init(): Promise<void> {
 
   if (config.mainColor == null) config.mainColor = '#ff6d6d';
   if (config.dbStorageType == null) config.dbStorageType = 'json';
-  if (config.preDownloadVideos == null) config.preDownloadVideos = true;
+  const legacyPreDownload = (config as any).preDownloadVideos;
+  if (config.videoRecoveryMode !== 'url' && config.videoRecoveryMode !== 'preload') {
+    config.videoRecoveryMode = legacyPreDownload === true ? 'preload' : 'url';
+  }
+  delete (config as any).preDownloadVideos;
   if (config.videoPreDownloadMaxSizeMB == null) config.videoPreDownloadMaxSizeMB = 50;
   if (config.rkeyServerUrl == null || !config.rkeyServerUrl.trim()) config.rkeyServerUrl = DEFAULT_CONFIG.rkeyServerUrl;
   if (config.proxyMode !== 'off' && config.proxyMode !== 'system' && config.proxyMode !== 'custom') {

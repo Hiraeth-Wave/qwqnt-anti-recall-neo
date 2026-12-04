@@ -3,16 +3,23 @@ import path from 'node:path';
 import {
   RICH_MEDIA_DOWNLOAD_TYPE,
   RICH_MEDIA_THUMB_SIZE,
+  getNTWrapperSession,
   triggerDownloadRichMedia,
   waitForNativeDownload,
 } from './nativeMedia';
-import { isValidImageFile } from './imageRecovery';
+import { getNetSession, isValidImageFile } from './imageRecovery';
 import type { Logger } from './logger';
 
 export const VIDEO_THUMB_SIZES = [0, 198, 720] as const;
+export type VideoRecoveryMode = 'url' | 'preload';
 const MIN_VIDEO_BYTES = 128;
 const VIDEO_PRELOAD_DELAY_MS = 1800;
 const MAX_VIDEO_CONCURRENT = 2;
+const PLAY_URL_CAPTURE_RETRY_MS = 1500;
+const PLAY_URL_CAPTURE_MAX_ATTEMPTS = 4;
+const PLAY_URL_PROBE_TIMEOUT_MS = 60_000;
+const PLAY_URL_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const PLAY_URL_MAX_ENTRIES = 5000;
 
 export function hasVideoElements(msg: any): boolean {
   return Array.isArray(msg?.elements) && msg.elements.some((el: any) => Boolean(el?.videoElement));
@@ -311,33 +318,292 @@ interface VideoPreloadTask {
 
 export class VideoRecoveryManager {
   private imagesDir: string;
-  private preDownloadVideos = true;
+  private mode: VideoRecoveryMode = 'url';
   private maxSizeBytes = 50 * 1024 * 1024;
   private saveImagesToDataDir = false;
   private queue: VideoPreloadTask[] = [];
   private activeCount = 0;
   private queuedKeys = new Set<string>();
   private pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+  private playUrls = new Map<string, { url: string; capturedAt: number }>();
+  private playUrlFile: string;
+  private playUrlSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private capturingUrls = new Set<string>();
+  private failedCaptureKeys = new Set<string>();
+  private probedRecallKeys = new Set<string>();
+  private warnedNoPlayUrlApi = false;
+  private loggedPlayUrlDiag = false;
   private log: Logger;
 
   constructor(dataDir: string, log: Logger) {
     this.imagesDir = path.join(dataDir, 'images');
+    this.playUrlFile = path.join(dataDir, 'video-play-urls.json');
     this.log = log;
+    this.loadPlayUrls();
   }
 
   configure(opts: {
-    preDownloadVideos: boolean;
+    mode: VideoRecoveryMode;
     videoPreDownloadMaxSizeMB: number;
     saveImagesToDataDir: boolean;
   }): void {
-    this.preDownloadVideos = Boolean(opts.preDownloadVideos);
+    this.mode = opts.mode === 'preload' ? 'preload' : 'url';
     const mb = Number(opts.videoPreDownloadMaxSizeMB);
     this.maxSizeBytes = Number.isFinite(mb) && mb > 0 ? Math.floor(mb * 1024 * 1024) : 0;
     this.saveImagesToDataDir = Boolean(opts.saveImagesToDataDir);
   }
 
+  private loadPlayUrls(): void {
+    try {
+      if (!fs.existsSync(this.playUrlFile)) return;
+      const raw = JSON.parse(fs.readFileSync(this.playUrlFile, 'utf-8')) as Record<string, any>;
+      const cutoff = Date.now() - PLAY_URL_RETENTION_MS;
+      for (const [key, value] of Object.entries(raw)) {
+        if (!value || typeof value.url !== 'string' || !value.url) continue;
+        if (Number(value.capturedAt ?? 0) < cutoff) continue;
+        this.playUrls.set(key, { url: value.url, capturedAt: Number(value.capturedAt ?? 0) });
+      }
+    } catch (e: any) {
+      this.log.warn('[VideoUrlProbe] 读取 URL 缓存失败：', e?.message ?? e);
+    }
+  }
+
+  private persistPlayUrlsSoon(): void {
+    if (this.playUrlSaveTimer) return;
+    this.playUrlSaveTimer = setTimeout(() => {
+      this.playUrlSaveTimer = null;
+      try {
+        const cutoff = Date.now() - PLAY_URL_RETENTION_MS;
+        const entries = [...this.playUrls.entries()]
+          .filter(([, value]) => value.capturedAt >= cutoff)
+          .sort((a, b) => b[1].capturedAt - a[1].capturedAt)
+          .slice(0, PLAY_URL_MAX_ENTRIES);
+        const raw = Object.fromEntries(entries);
+        fs.mkdirSync(path.dirname(this.playUrlFile), { recursive: true });
+        fs.writeFileSync(this.playUrlFile, JSON.stringify(raw), 'utf-8');
+      } catch (e: any) {
+        this.log.warn('[VideoUrlProbe] 写入 URL 缓存失败：', e?.message ?? e);
+      }
+    }, 1000);
+  }
+
+  capturePlayUrls(msgRecord: any): void {
+    if (this.mode !== 'url') return;
+    if (!Array.isArray(msgRecord?.elements) || !msgRecord?.msgId) return;
+    let count = 0;
+    for (const el of msgRecord.elements) {
+      if (!el?.videoElement || !el?.elementId) continue;
+      count++;
+      void this.capturePlayUrl(msgRecord, el);
+    }
+    if (count > 0) {
+      this.log.info(`[VideoUrlProbe] 开始捕获视频 URL msgId=${msgRecord.msgId} videos=${count}`);
+    }
+  }
+
+  private async capturePlayUrl(msgRecord: any, el: any): Promise<void> {
+    const key = `${String(msgRecord.msgId)}:${String(el.elementId)}`;
+    if (this.playUrls.has(key) || this.capturingUrls.has(key) || this.failedCaptureKeys.has(key)) return;
+
+    this.capturingUrls.add(key);
+    try {
+      for (let attempt = 0; attempt < PLAY_URL_CAPTURE_MAX_ATTEMPTS; attempt++) {
+        if (attempt > 0) {
+          await new Promise(resolve => setTimeout(resolve, PLAY_URL_CAPTURE_RETRY_MS));
+        }
+
+        const session = getNTWrapperSession();
+        const rm = session?.getRichMediaService?.();
+        if (!rm) {
+          this.logPlayUrlDiagnostic(session, rm);
+          continue;
+        }
+
+        const callV2 = rm.getVideoPlayUrlV2;
+        const callV1 = rm.getVideoPlayUrl;
+        const method = typeof callV2 === 'function' ? callV2 : callV1;
+        if (typeof method !== 'function') {
+          this.logPlayUrlDiagnostic(session, rm);
+          continue;
+        }
+
+        const peer = {
+          chatType: Number(msgRecord.chatType ?? 2),
+          peerUid: String(msgRecord.peerUid ?? ''),
+          guildId: String(msgRecord.guildId ?? ''),
+        };
+        const timeout = (ms: number) =>
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('getVideoPlayUrl timeout')), ms));
+        const invoke = async (exParam: any): Promise<any> => {
+          const callArgs: any[] = [peer, String(msgRecord.msgId), String(el.elementId), 0, exParam];
+          const returned = method.call(rm, ...callArgs);
+          if (returned && typeof returned.then === 'function') {
+            return await Promise.race([returned, timeout(5000)]);
+          }
+          if (returned !== undefined) return returned;
+
+          const result = await Promise.race([
+            new Promise(resolve => {
+              const cb = (...cbArgs: any[]) => {
+                const picked =
+                  cbArgs.find(a => a && typeof a === 'object' && ('urlResult' in a || 'result' in a)) ?? cbArgs[0];
+                resolve(picked);
+              };
+              try {
+                method.call(rm, ...callArgs, cb);
+              } catch (e) {
+                resolve({ __error: e });
+              }
+            }),
+            timeout(5000),
+          ]);
+          this.log.info(`[VideoUrlProbe] 内核方法返回 undefined，已改用回调方式 msgId=${msgRecord.msgId}`);
+          return result;
+        };
+
+        const isV2 = typeof callV2 === 'function';
+        const exParams = isV2
+          ? [
+              { downSourceType: 1, triggerType: 0 },
+              { downSourceType: 0, triggerType: 0 },
+              { downSourceType: 0, triggerType: 2 },
+            ]
+          : [0];
+
+        let lastCode = 0;
+        let lastMsg = '';
+        for (const exParam of exParams) {
+          const res = await invoke(exParam);
+          const rawResult = res?.result;
+          const code =
+            typeof rawResult === 'number' ? rawResult : Number(rawResult?.errCode ?? res?.errCode ?? 0);
+          const errMsg =
+            typeof rawResult === 'object' ? String(rawResult?.errMsg ?? '') : String(res?.errMsg ?? '');
+          const domainUrls = res?.urlResult?.domainUrl;
+          const url = Array.isArray(domainUrls)
+            ? String(domainUrls.find((item: any) => typeof item?.url === 'string' && item.url)?.url ?? '')
+            : '';
+
+          if (code === 0 && url) {
+            this.playUrls.set(key, { url, capturedAt: Date.now() });
+            this.persistPlayUrlsSoon();
+            let host = '';
+            try {
+              host = new URL(url).host;
+            } catch {
+              // ignore malformed url
+            }
+            this.log.info(
+              `[VideoUrlProbe] 已缓存播放 URL msgId=${msgRecord.msgId} host=${host} len=${url.length} ex=${JSON.stringify(exParam)}`,
+            );
+            return;
+          }
+
+          lastCode = code;
+          lastMsg = errMsg;
+          this.log.info(
+            `[VideoUrlProbe] 取 URL 未成功 msgId=${msgRecord.msgId} code=${code} msg=${errMsg} ex=${JSON.stringify(exParam)}`,
+          );
+        }
+
+        this.failedCaptureKeys.add(key);
+        this.log.warn(`[VideoUrlProbe] 播放 URL 获取失败 msgId=${msgRecord.msgId} code=${lastCode} msg=${lastMsg}`);
+        return;
+      }
+
+      if (!this.warnedNoPlayUrlApi) {
+        this.warnedNoPlayUrlApi = true;
+        this.log.warn('[VideoUrlProbe] 当前内核未提供 getVideoPlayUrlV2，实验无法继续');
+      }
+    } catch (e: any) {
+      this.log.warn(`[VideoUrlProbe] 取播放 URL 异常 msgId=${msgRecord?.msgId}：`, e?.message ?? e);
+    } finally {
+      this.capturingUrls.delete(key);
+    }
+  }
+
+  private logPlayUrlDiagnostic(session: any, rm: any): void {
+    if (this.loggedPlayUrlDiag) return;
+    this.loggedPlayUrlDiag = true;
+    const methodsOf = (obj: any) => {
+      if (!obj) return [];
+      try {
+        return [
+          ...new Set([...Object.keys(obj), ...Object.getOwnPropertyNames(Object.getPrototypeOf(obj))]),
+        ].filter(k => /video|media|rich|download|play/i.test(k));
+      } catch {
+        return [];
+      }
+    };
+    this.log.warn(
+      '[VideoUrlProbe] 内核服务诊断',
+      JSON.stringify({
+        hasSession: Boolean(session),
+        hasRichMediaService: typeof session?.getRichMediaService === 'function',
+        hasMsgService: typeof session?.getMsgService === 'function',
+        serviceMethods: methodsOf(rm),
+        types: {
+          v2: typeof rm?.getVideoPlayUrlV2,
+          v1: typeof rm?.getVideoPlayUrl,
+          visit: typeof rm?.getVideoPlayUrlInVisit,
+          download: typeof rm?.downloadRichMediaInVisit,
+        },
+      }),
+    );
+  }
+
+  private async probeRecalledPlayUrl(
+    msgRecord: any,
+    el: any,
+    video: any,
+    onRecovered?: (msgRecord: any, elementId: string, filePath: string) => void,
+  ): Promise<void> {
+    const key = `${String(msgRecord.msgId)}:${String(el.elementId)}`;
+    if (this.probedRecallKeys.has(key)) return;
+    this.probedRecallKeys.add(key);
+    const cached = this.playUrls.get(key);
+    if (!cached) {
+      this.log.info(`[VideoUrlProbe] 撤回时没有缓存 URL msgId=${msgRecord.msgId}，保持原逻辑`);
+      return;
+    }
+
+    let host = '';
+    try {
+      host = new URL(cached.url).host;
+    } catch {
+      // ignore malformed url
+    }
+    this.log.info(`[VideoUrlProbe] 撤回后开始用缓存 URL 下载 msgId=${msgRecord.msgId} host=${host}`);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PLAY_URL_PROBE_TIMEOUT_MS);
+    try {
+      const res = await getNetSession().fetch(cached.url, { signal: controller.signal });
+      const buf = Buffer.from(await res.arrayBuffer());
+      const isMp4 = buf.length > 12 && buf.subarray(4, 8).toString('latin1') === 'ftyp';
+      this.log.info(`[VideoUrlProbe] HTTP ${res.status} bytes=${buf.length} mp4=${isMp4} msgId=${msgRecord.msgId}`);
+      if (!res.ok || !isMp4) return;
+
+      const filePath = typeof video?.filePath === 'string' ? video.filePath : '';
+      const target = filePath || path.join(path.dirname(this.imagesDir), 'videos', `${msgRecord.msgId}_${el.elementId}.mp4`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, buf);
+      video.filePath = target;
+      video.transferStatus = 2;
+      video.invalidState = 0;
+      this.playUrls.delete(key);
+      this.persistPlayUrlsSoon();
+      this.log.info(`[VideoUrlProbe] 撤回视频写入成功 path=${target}`);
+      onRecovered?.(msgRecord, String(el.elementId), target);
+    } catch (e: any) {
+      this.log.warn(`[VideoUrlProbe] 撤回视频下载失败 msgId=${msgRecord.msgId}：`, e?.message ?? e);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   enqueuePreDownload(msgRecord: any, preferredPeerId?: number): void {
-    if (!this.preDownloadVideos || !Array.isArray(msgRecord?.elements)) return;
+    if (this.mode !== 'preload' || !Array.isArray(msgRecord?.elements)) return;
     const msgId = String(msgRecord?.msgId ?? '');
     if (!msgId) return;
 
@@ -362,9 +628,8 @@ export class VideoRecoveryManager {
       this.rememberKey(key);
       const timer = setTimeout(() => {
         this.pendingTimers.delete(timer);
-        if (!this.preDownloadVideos) return;
+        if (this.mode !== 'preload') return;
         if (isValidVideoFile(filePath)) return;
-        if (this.queue.length >= 30) this.queue.shift();
         this.queue.push({ msgRecord, el, filePath, fileSize, preferredPeerId });
         this.pumpQueue();
       }, VIDEO_PRELOAD_DELAY_MS);
@@ -372,7 +637,11 @@ export class VideoRecoveryManager {
     }
   }
 
-  recoverRecalledVideos(msgRecord: any, preferredPeerId?: number): void {
+  recoverRecalledVideos(
+    msgRecord: any,
+    preferredPeerId?: number,
+    onUrlRecovered?: (msgRecord: any, elementId: string, filePath: string) => void,
+  ): void {
     if (!Array.isArray(msgRecord?.elements)) return;
     const msgId = String(msgRecord?.msgId ?? '');
 
@@ -394,6 +663,9 @@ export class VideoRecoveryManager {
       const filePath = typeof video.filePath === 'string' ? video.filePath : '';
       const fileSize = Number(video.fileSize ?? 0);
       const withinLimit = this.maxSizeBytes === 0 || !Number.isFinite(fileSize) || fileSize <= this.maxSizeBytes;
+      if (this.mode === 'url' && filePath && !isValidVideoFile(filePath) && el?.elementId) {
+        void this.probeRecalledPlayUrl(msgRecord, el, video, onUrlRecovered);
+      }
       if (filePath && !isValidVideoFile(filePath) && withinLimit && el?.elementId) {
         triggerDownloadRichMedia(
           msgRecord,
