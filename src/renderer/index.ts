@@ -12,6 +12,8 @@ interface AntiRecallConfig {
   maxMsgSaveLimit: number;
   deleteMsgCountPerTime: number;
   rkeyServerUrl: string;
+  proxyMode: 'off' | 'system' | 'custom';
+  proxyUrl: string;
 }
 
 const DEFAULT_CONFIG: AntiRecallConfig = {
@@ -26,6 +28,8 @@ const DEFAULT_CONFIG: AntiRecallConfig = {
   maxMsgSaveLimit: 10_000,
   deleteMsgCountPerTime: 500,
   rkeyServerUrl: 'https://llob.linyuchen.net/rkey',
+  proxyMode: 'system',
+  proxyUrl: '',
 };
 
 let recalledIds: string[] = [];
@@ -92,6 +96,34 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
                 </div>
                 <input id="rkeyServerUrl" class="text_color path-input rkey-input" type="text" value="${currentConfig.rkeyServerUrl ?? ''}"/>
               </setting-item>
+            </setting-list>
+          </setting-panel>
+        </setting-section>
+
+        <setting-section data-title="代理配置">
+          <setting-panel>
+            <setting-list data-direction="column">
+              <setting-item data-direction="row">
+                <div>
+                  <setting-text>代理模式</setting-text>
+                  <span class="secondary-text">rkey 获取与图片下载所使用的网络代理。</span>
+                </div>
+                <setting-select id="proxyModeSelect">
+                  <setting-option data-value="off">关</setting-option>
+                  <setting-option data-value="system">系统代理</setting-option>
+                  <setting-option data-value="custom">自定义</setting-option>
+                </setting-select>
+              </setting-item>
+
+              <div id="proxyCustomSub">
+                <setting-item data-direction="row">
+                  <div>
+                    <setting-text>自定义地址</setting-text>
+                    <span class="secondary-text">支持 HTTP 与 SOCKS5 代理地址。更改后立即生效。</span>
+                  </div>
+                  <input id="proxyUrl" class="text_color path-input proxy-input" type="text" placeholder="http://127.0.0.1:7890" value="${currentConfig.proxyUrl ?? ''}"/>
+                </setting-item>
+              </div>
             </setting-list>
           </setting-panel>
         </setting-section>
@@ -216,15 +248,18 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
           .config_view .hidden { display: none !important; }
           .config_view #periodicCleanupSub.hidden { display: none !important; }
           .config_view #videoSizeSub.hidden { display: none !important; }
+          .config_view #proxyCustomSub.hidden { display: none !important; }
           .config_view .path-input { height: 24px; border-radius: 4px; padding: 0px 6px; background-color: var(--overlay_active); transition: background-color 100ms ease-out; }
           .config_view .path-input:hover { background-color: var(--overlay_hover); }
           .config_view .rkey-input { width: 300px; }
+          .config_view .proxy-input { width: 300px; }
           .config_view .number-input { width: 88px; }
           .config_view .input-with-suffix { display: flex; align-items: center; gap: 6px; color: var(--text_secondary); }
           .config_view .pick-color { width: 62px; height: 24px; padding: 0px; border-radius: 4px; border: 1px solid var(--border_dark); background: transparent; cursor: pointer; }
           .config_view .pick-color::-webkit-color-swatch-wrapper { padding: 2px; }
           .config_view .pick-color::-webkit-color-swatch { border: none; border-radius: 2px; }
-          .config_view #dbStorageTypeSelect::after {
+          .config_view #dbStorageTypeSelect::after,
+          .config_view #proxyModeSelect::after {
             content: ''; position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
             width: 16px; height: 16px; pointer-events: none; background-color: var(--icon_primary);
             -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M12 6L8 10L4 6' stroke='black' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / 16px no-repeat;
@@ -291,6 +326,30 @@ async function renderSettings(container: HTMLDivElement): Promise<void> {
       await window.anti_recall.saveConfig(currentConfig);
     });
   }
+
+  const proxySelect = menu.querySelector<HTMLElement>('#proxyModeSelect');
+  const proxyCustomSub = menu.querySelector<HTMLElement>('#proxyCustomSub');
+  if (proxySelect && proxyCustomSub) {
+    const mode = currentConfig.proxyMode === 'off' || currentConfig.proxyMode === 'custom' ? currentConfig.proxyMode : 'system';
+    menu.querySelectorAll<HTMLElement>('#proxyModeSelect setting-option').forEach(o => {
+      o.toggleAttribute('is-selected', o.getAttribute('data-value') === mode);
+    });
+    proxyCustomSub.classList.toggle('hidden', mode !== 'custom');
+
+    proxySelect.addEventListener('selected', async e => {
+      const value = (e as CustomEvent<{ name: string; value: string }>).detail?.value;
+      currentConfig.proxyMode = value === 'off' ? 'off' : value === 'custom' ? 'custom' : 'system';
+      proxyCustomSub.classList.toggle('hidden', currentConfig.proxyMode !== 'custom');
+      await window.anti_recall.saveConfig(currentConfig);
+    });
+  }
+
+  const proxyInput = menu.querySelector<HTMLInputElement>('#proxyUrl');
+  proxyInput?.addEventListener('blur', async () => {
+    currentConfig.proxyUrl = proxyInput.value.trim();
+    proxyInput.value = currentConfig.proxyUrl;
+    await window.anti_recall.saveConfig(currentConfig);
+  });
 
   const rkeyInput = menu.querySelector<HTMLInputElement>('#rkeyServerUrl');
   rkeyInput?.addEventListener('blur', async () => {

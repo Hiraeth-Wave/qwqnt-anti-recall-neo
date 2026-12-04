@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import http from 'node:http';
-import https from 'node:https';
+import { app, session } from 'electron';
 import {
   RICH_MEDIA_DOWNLOAD_TYPE,
   RICH_MEDIA_THUMB_SIZE,
@@ -16,6 +15,16 @@ const DEFAULT_RKEY_FALLBACK_URLS = ['https://llob.linyuchen.net/rkey', 'https://
 const RKEY_FAIL_COOLDOWN_MS = 5 * 60 * 1000;
 const HTTP_TIMEOUT_MS = 5000;
 const RKEY_TIMEOUT_MS = 3000;
+const NET_SESSION_PARTITION = 'anti-recall-net';
+
+export type ProxyMode = 'off' | 'system' | 'custom';
+
+let netSession: Electron.Session | null = null;
+
+function getNetSession(): Electron.Session {
+  netSession ??= session.fromPartition(NET_SESSION_PARTITION);
+  return netSession;
+}
 
 export interface RKeyData {
   group_rkey: string;
@@ -279,7 +288,7 @@ class RKeyManager {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), RKEY_TIMEOUT_MS);
         try {
-          const res = await fetch(url, { signal: controller.signal });
+          const res = await getNetSession().fetch(url, { signal: controller.signal });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           const parsed = parseRkeyResponse(json);
@@ -319,9 +328,32 @@ export class ImageRecoveryManager {
     this.rkeyManager = new RKeyManager(this.log);
   }
 
-  configure(opts: { saveImagesToDataDir: boolean; rkeyServerUrl?: string }): void {
+  configure(opts: {
+    saveImagesToDataDir: boolean;
+    rkeyServerUrl?: string;
+    proxyMode?: ProxyMode;
+    proxyUrl?: string;
+  }): void {
     this.saveImagesToDataDir = Boolean(opts.saveImagesToDataDir);
     this.rkeyManager.setCustomUrl(opts.rkeyServerUrl ?? '');
+    void this.applyProxy(opts.proxyMode ?? 'system', opts.proxyUrl ?? '');
+  }
+
+  private async applyProxy(mode: ProxyMode, proxyUrl: string): Promise<void> {
+    const url = proxyUrl.trim();
+    const proxyConfig =
+      mode === 'off'
+        ? { mode: 'direct' as const }
+        : mode === 'custom' && url
+          ? { mode: 'fixed_servers' as const, proxyRules: url }
+          : { mode: 'system' as const };
+    try {
+      if (!app.isReady()) await app.whenReady();
+      await getNetSession().setProxy(proxyConfig);
+      this.log('Applied proxy setting:', proxyConfig.mode, url || '');
+    } catch (e) {
+      this.log('Failed to apply proxy setting:', proxyConfig.mode, url, e);
+    }
   }
 
   getImagesDir(): string {
@@ -927,7 +959,7 @@ export class ImageRecoveryManager {
     const urls = await this.buildHttpCandidateUrls(pic);
     for (const url of urls) {
       try {
-        const buf = await this.httpGetBuffer(url, 0);
+        const buf = await this.httpGetBuffer(url);
         if (isValidImageBuffer(buf)) return buf;
         this.log('HTTP response is not a valid image (expired or invalid rkey):', url, 'bytes=', buf.length);
       } catch (e: any) {
@@ -937,56 +969,18 @@ export class ImageRecoveryManager {
     return null;
   }
 
-  private httpGetBuffer(url: string, redirects: number): Promise<Buffer> {
-    if (redirects > 5) return Promise.reject(new Error('Too many redirects'));
-
-    return new Promise((resolve, reject) => {
-      const client = url.startsWith('https') ? https : http;
-      const req = client.get(
-        url,
-        {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) QQ/9.9.27 Chrome/120.0.0.0 Safari/537.36',
-          },
-          timeout: HTTP_TIMEOUT_MS,
-        },
-        res => {
-          const status = res.statusCode ?? 0;
-          if (status >= 300 && status <= 399 && res.headers.location) {
-            res.resume();
-            const nextUrl = new URL(res.headers.location, url).toString();
-            resolve(this.httpGetBuffer(nextUrl, redirects + 1));
-            return;
-          }
-
-          if (status !== 200) {
-            res.resume();
-            reject(new Error(`HTTP ${status}`));
-            return;
-          }
-
-          const chunks: Buffer[] = [];
-          let total = 0;
-          const MAX_BYTES = 50 * 1024 * 1024;
-
-          res.on('error', reject);
-          res.on('data', chunk => {
-            const b = Buffer.from(chunk);
-            total += b.length;
-            if (total > MAX_BYTES) {
-              req.destroy(new Error('Image exceeds 50MB limit'));
-              return;
-            }
-            chunks.push(b);
-          });
-          res.on('end', () => resolve(Buffer.concat(chunks)));
-        },
-      );
-
-      req.setTimeout(HTTP_TIMEOUT_MS, () => {
-        req.destroy(new Error('Request timeout'));
-      });
-      req.on('error', reject);
-    });
+  private async httpGetBuffer(url: string): Promise<Buffer> {
+    const MAX_BYTES = 50 * 1024 * 1024;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
+    try {
+      const res = await getNetSession().fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length > MAX_BYTES) throw new Error('Image exceeds 50MB limit');
+      return buf;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }

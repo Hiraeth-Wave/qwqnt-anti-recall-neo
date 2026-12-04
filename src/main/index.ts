@@ -6,7 +6,7 @@ import {
   notifyRichMediaDownloadComplete,
   setNativeMediaLogger,
 } from './nativeMedia';
-import { ImageRecoveryManager, type ImageRecoveryResult, isValidImageFile } from './imageRecovery';
+import { ImageRecoveryManager, type ImageRecoveryResult, isValidImageFile, type ProxyMode } from './imageRecovery';
 import {
   VideoRecoveryManager,
   hasVideoElements,
@@ -24,6 +24,8 @@ interface AntiRecallConfig {
   preDownloadVideos: boolean;
   videoPreDownloadMaxSizeMB: number;
   rkeyServerUrl: string;
+  proxyMode: ProxyMode;
+  proxyUrl: string;
   enableShadow: boolean;
   enableTip: boolean;
   isAntiRecallSelfMsg: boolean;
@@ -102,6 +104,8 @@ const DEFAULT_CONFIG: AntiRecallConfig = {
   preDownloadVideos: true,
   videoPreDownloadMaxSizeMB: 50,
   rkeyServerUrl: 'https://llob.linyuchen.net/rkey',
+  proxyMode: 'system',
+  proxyUrl: '',
   enableShadow: true,
   enableTip: true,
   isAntiRecallSelfMsg: false,
@@ -133,6 +137,8 @@ function syncImageRecoveryConfig(): void {
   imageRecovery.configure({
     saveImagesToDataDir: false,
     rkeyServerUrl: config.rkeyServerUrl ?? '',
+    proxyMode: config.proxyMode ?? 'system',
+    proxyUrl: config.proxyUrl ?? '',
   });
   videoRecovery.configure({
     preDownloadVideos: config.preDownloadVideos !== false,
@@ -873,6 +879,10 @@ async function init(): Promise<void> {
   if (config.preDownloadVideos == null) config.preDownloadVideos = true;
   if (config.videoPreDownloadMaxSizeMB == null) config.videoPreDownloadMaxSizeMB = 50;
   if (config.rkeyServerUrl == null || !config.rkeyServerUrl.trim()) config.rkeyServerUrl = DEFAULT_CONFIG.rkeyServerUrl;
+  if (config.proxyMode !== 'off' && config.proxyMode !== 'system' && config.proxyMode !== 'custom') {
+    config.proxyMode = 'system';
+  }
+  if (config.proxyUrl == null) config.proxyUrl = '';
   if (config.enableShadow == null) config.enableShadow = true;
   if (config.enableTip == null) config.enableTip = true;
   if (config.enablePeriodicCleanup == null) config.enablePeriodicCleanup = true;
